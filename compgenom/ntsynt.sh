@@ -23,7 +23,7 @@ VERSION_COMMAND="$TOOL_BINARY --version"
 
 # Defaults - generics
 env_type=container                  # Use a 'conda' env or a Singularity 'container'
-conda_path=/fs/ess/PAS0471/conda/ntsynt_1.0.2
+conda_path=
 container_url=oras://community.wave.seqera.io/library/ntsynt:1.0.2--a4239e22fdc56f6a
 container_dir="$HOME/containers"
 container_path=
