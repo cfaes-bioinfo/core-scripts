@@ -7,25 +7,29 @@
 #SBATCH --job-name=racon
 #SBATCH --output=slurm-racon-%j.out
 
+# Strict Bash settings
+set -euo pipefail
+
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run Racon (Minimap then 1 or more rounds of Racon) to polish a genome
 assembly either with short or long reads"
-SCRIPT_VERSION="2026-05-19"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=racon
 TOOL_NAME=Racon
 TOOL_DOCS=https://github.com/lbcb-sci/racon
-VERSION_COMMAND="$TOOL_BINARY --version; echo '# Version of Minimap:'; minimap2 --version"
+# NOTE: wrapped in 'bash -c' so that, with a container, both tools run inside it
+VERSION_COMMAND="bash -c \"$TOOL_BINARY --version; echo '# Version of Minimap:'; minimap2 --version\""
 
 # Defaults - generics
 env_type=container              # Use a 'conda' env or a Singularity 'container'
 conda_path=
-container_url=TODO_CONTAINER_URL
+container_url=oras://community.wave.seqera.io/library/minimap2_racon:40578b04bf1747f5   # Racon 1.5.0 and minimap2 2.31
 container_dir="$HOME/containers"
 container_path=
 
@@ -82,7 +86,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -128,8 +135,11 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
@@ -144,19 +154,20 @@ threads=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        --reads )               shift && reads=$1 ;;
-        --assembly )            shift && assembly_in=$1 ;;
-        -o | --outdir )         shift && outdir=$1 ;;
-        --minimap_preset )      shift && minimap_preset=$1 ;;
-        --iterations )          shift && iterations=$1 ;;
-        --more_opts )           shift && more_opts=$1 ;;
-        --env_type )            shift && env_type=$1 ;;
-        --conda_path )          shift && conda_path=$1 ;;
-        --container_dir )       shift && container_dir=$1 ;;
-        --container_url )       shift && container_url=$1 ;;
-        --container_path )      shift && container_path=$1 ;;
+        --reads )               check_val "$1" "${2:-}"; shift; reads=$1 ;;
+        --assembly )            check_val "$1" "${2:-}"; shift; assembly_in=$1 ;;
+        -o | --outdir )         check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        --minimap_preset )      check_val "$1" "${2:-}"; shift; minimap_preset=$1 ;;
+        --iterations )          check_val "$1" "${2:-}"; shift; iterations=$1 ;;
+        --more_opts )           check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )            check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )          check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )       check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )       check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )      check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )           script_help; exit 0 ;;
         -v | --version)         version_only=true ;;
         * )                     die "Invalid option $1" "$all_opts" ;;
@@ -167,12 +178,19 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$assembly_in" ]] && die "No input assembly FASTA file specified, do so with --assembly" "$all_opts"
@@ -181,8 +199,14 @@ load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$containe
 [[ ! -f "$assembly_in" ]] && die "Input assembly FASTA file $assembly_in does not exist"
 [[ ! -f "$reads" ]] && die "Input reads FASTQ file $reads does not exist"
 
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
+
 # Define outputs based on script parameters
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR" "$outdir"/minimap
+LOG_DIR=$(realpath -m "$outdir")/logs && mkdir -p "$LOG_DIR" "$outdir"/minimap
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 assembly_ext=$(echo "$assembly_in" | sed -E 's/.*(\.fn?a?s?t?a$)/\1/')
 assembly_id=$(basename "$assembly_in" "$assembly_ext")
 assembly_out1="$outdir"/"$assembly_id"_racon1.fasta
@@ -240,7 +264,7 @@ Run_minimap() {
     [[ $assembly == "none" ]] && die "No assembly for function Run_minimap"
     [[ $align_out == "none" ]] && die "No outfile for function Run_minimap"
 
-    runstats minimap2 \
+    runstats $CONTAINER_PREFIX minimap2 \
         -x "$minimap_preset" \
         -t "$threads" \
         -a \
@@ -252,6 +276,9 @@ Run_minimap() {
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
 # Minimap iteration 1
 if [[ ! -s "$align_1" ]]; then
     log_time "Now running the first iteration of Minimap..."
@@ -298,4 +325,4 @@ fi
 # ==============================================================================
 log_time "Listing files in the output dir:"
 ls -lhd "$(realpath "$outdir")"/*
-final_reporting "$LOG_DIR"
+final_reporting

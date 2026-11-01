@@ -1,7 +1,8 @@
-# Example/template parameter file for the Nextflow/nf-core ampliseq pipeline (https://nf-co.re/ampliseq)
-# Use with the script mcic-scripts/popgenom/nfcore_sarek.sh
-# Jelmer Poelstra, last edited 2025-01-26 (https://github.com/mcic-osu/mcic-scripts)
+# Example/template parameter file for the Nextflow/nf-core Sarek pipeline (https://nf-co.re/sarek)
+# Use with the script core-scripts/popgenom/nfc-sarek.sh
+# Jelmer Poelstra, last edited 2026-11-01 (https://github.com/cfaes-bioinfo/core-scripts)
 # Available workflow parameters are listed at https://nf-co.re/sarek/parameters
+# (This file is checked against Sarek v. 3.11.0)
 
 # ==============================================================================
 #                           INPUTS AND OUTPUTS
@@ -13,21 +14,48 @@ igenomes_ignore: true
 save_mapped: false
 # Saves output from mapping (if --save_mapped), Markduplicates & Baserecalibration as BAM file instead of CRAM
 save_output_as_bam: false
+# Save the reference genome indices (e.g. BWA index), so they can be reused in other runs
+#save_reference: true
+
+# Start the workflow from a later step, e.g. 'variant_calling' to start from
+# already-processed (e.g. marked-duplicates) CRAM files:
+# options are mapping (default), markduplicates, prepare_recalibration, recalibrate, variant_calling, annotate
+# Requires a samplesheet with the appropriate input files (see https://nf-co.re/sarek/usage)
+#step: variant_calling
+# For restarting from a previous run's outputs, see also the 'input_restart'
+# parameter (https://nf-co.re/sarek/parameters#input_restart)
 
 # ==============================================================================
 #                             TOOL PARAMETERS
 # ==============================================================================
 # Remove adapters with FASTP
 trim_fastq: true
-#trim_nextseq: 10   # the minimum length to detect polyG in the read tail.
+# Also trim poly-G tails (typical for NextSeq/NovaSeq 2-colour chemistry; true/false)
+#trim_nextseq: true
+
+# Read aligner: bwa-mem (default), bwa-mem2, dragmap, sentieon-bwamem, parabricks
+#aligner: bwa-mem2
+
+# Note that Sarek has no ploidy parameter for HaplotypeCaller or FreeBayes:
+# for non-diploid organisms, set e.g. '--ploidy 1' via 'ext.args' in a custom
+# config file (--config) for these tools' processes.
 
 # ==============================================================================
 #                         TOOLS TO RUN OR SKIP
 # ==============================================================================
 # Comma-separated list of one or more tools for variant calling and annotation
-# See https://nf-co.re/sarek/parameters#tools for options 
+# See https://nf-co.re/sarek/parameters#tools for options
 tools: 'mpileup,freebayes,haplotypecaller'
 joint_germline: true   # GATK joint (across-sample) genotyping
 
-# Comma-separated list of one or more tools for variant calling and annotation
+# Comma-separated list of one or more tools/steps to skip
+# See https://nf-co.re/sarek/parameters#skip_tools for options
+# Note: without joint_germline, single-sample HaplotypeCaller VCFs are filtered by default
+# (GATK CNN + FilterVariantTranches using known variant sites), which fails for genomes
+# without known sites. In that case, also skip: 'baserecalibrator,haplotypecaller_filter'
 skip_tools: 'baserecalibrator'
+
+# Post-variant-calling processing of VCFs (all off by default)
+#normalize_vcfs: true     # Normalise the VCFs of each caller (bcftools norm)
+#filter_vcfs: true        # Filter the VCFs of each caller (bcftools view; see bcftools_filter_criteria)
+#concatenate_vcfs: true   # Concatenate the germline VCFs of each caller into one VCF (bcftools concat)

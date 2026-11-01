@@ -15,8 +15,8 @@ DESCRIPTION="Create both a nucleotide and a protein phylogenetic tree for a gene
 in a focal genome based on its Orthofinder orthogroup"
 SCRIPT_VERSION="2026-03-09"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=iqtree
 TOOL_NAME=IQ-TREE
 VERSION_COMMAND="$TOOL_BINARY --help | head -n2"
@@ -79,7 +79,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")

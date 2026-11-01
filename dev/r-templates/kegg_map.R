@@ -13,7 +13,7 @@
 #> input_ko_list=/fs/ess/PAS0471/jelmer/refdata/kegg/ko_list
 #> output_ko_map=/fs/ess/PAS0471/jelmer/refdata/kegg/ko_map.tsv
 #> module load R/4.4.0-gnu11.2
-#> sbatch mcic-scripts/annot/kegg_map.R "$input_ko_list" "$output_ko_map"
+#> sbatch core-scripts/dev/r-templates/kegg_map.R "$input_ko_list" "$output_ko_map"
 
 # SET-UP -----------------------------------------------------------------------
 # Process command-line arguments
@@ -40,7 +40,7 @@ packages <- c(
     "clusterProfiler"
 )
 pacman::p_load(char = packages)
-source("mcic-scripts/rnaseq/rfuns/kegg-db_funs.R")
+source("core-scripts/rnaseq/rfuns/kegg-db_funs.R")
 
 
 # CREATE KEGG MAP --------------------------------------------------------------

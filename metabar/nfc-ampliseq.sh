@@ -17,8 +17,8 @@ set -euo pipefail
 DESCRIPTION="Run the Nextflow-core metabarcoding pipeline from https://nf-co.re/ampliseq"
 SCRIPT_VERSION="2026-09-02"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY="nextflow run"
 TOOL_NAME=nextflow
 TOOL_DOCS=https://nf-co.re/ampliseq/
@@ -26,7 +26,7 @@ VERSION_COMMAND="nextflow -version"
 
 # Constants - parameters
 WORKFLOW_NAME=nf-core/ampliseq                              # The name of the nf-core workflow
-OSC_CONFIG_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/nextflow/osc.config
+OSC_CONFIG_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/nextflow/osc.config
 
 # Defaults - generic
 # NOTE: Nextflow itself is always run from a Conda env, so the template's
@@ -38,7 +38,7 @@ osc_account=PAS0471                                         # If the script is s
 [[ -n "${SLURM_JOB_ACCOUNT:-}" ]] && osc_account=$(echo "$SLURM_JOB_ACCOUNT" | tr "[:lower:]" "[:upper:]")
 
 # Defaults - workflow
-workflow_version=2.18.0                                     # The version of the nf-core workflow
+workflow_version=3.1.0                                     # The version of the nf-core workflow
 work_dir=/fs/scratch/"$osc_account"/$USER/nfc-ampliseq      # 'work dir' for initial outputs (selected, final outputs go to the outdir)
 container_dir="$work_dir"/containers                        # The workflow will download containers to this dir
 profile="singularity"
@@ -70,7 +70,7 @@ USAGE / EXAMPLE COMMANDS:
 
 REQUIRED OPTIONS:
   -p/--params         <file>  YAML file with workflow parameters. Template:
-                              'mcic-scripts/metabar/nfc-ampliseq.yml'
+                              'core-scripts/metabar/nfc-ampliseq.yml'
   -o/--outdir         <dir>   Dir for pipeline output files
                               (will be created if needed)
 
@@ -87,9 +87,9 @@ NEXTFLOW OPTIONS:
                                 - Required images will be downloaded here
   --config            <file>  Additional config file(s), comma-separated        [default: none]
                                 - Settings in this file will override defaults
-                                - Note that the mcic-scripts OSC config file
+                                - Note that the core-scripts OSC config file
                                   will always be included, too
-                                  (https://github.com/mcic-osu/mcic-scripts/blob/main/nextflow/osc.config)
+                                  (https://github.com/cfaes-bioinfo/core-scripts/blob/main/nextflow/osc.config)
   --profile            <str>  'Profile' to use from one of the config files     [default: $profile]
 
 OUTPUT:
@@ -117,7 +117,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -301,7 +304,7 @@ mkdir -pv "$work_dir" "$outdir"
 
 # Download the OSC config file
 if [[ ! -s "$OSC_CONFIG" ]]; then
-    log_time "Downloading the mcic-scripts Nextflow OSC config file to $OSC_CONFIG..."
+    log_time "Downloading the core-scripts Nextflow OSC config file to $OSC_CONFIG..."
     wget -q -O "$OSC_CONFIG" "$OSC_CONFIG_URL" ||
         die "Failed to download the OSC config file from $OSC_CONFIG_URL"
 fi

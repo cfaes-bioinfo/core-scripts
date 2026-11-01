@@ -8,7 +8,7 @@ pkgs <- c("tidyverse", "clusterProfiler", "KEGGREST")
 pacman::p_load(char = pkgs)
 
 # Source script with functions
-source("mcic-scripts/rnaseq/rfuns/kegg-db_funs.R")
+source("core-scripts/rnaseq/rfuns/kegg-db_funs.R")
 
 # Define output files
 outdir <- "results/enrichment/ref"

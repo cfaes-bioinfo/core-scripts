@@ -15,10 +15,10 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run RepeatModeler to identify repetitive elements in a genome"
-SCRIPT_VERSION="2026-10-18"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=RepeatModeler   # NOTE: BuildDatabase is called separately, via $CONTAINER_PREFIX
 TOOL_NAME=RepeatModeler
 TOOL_DOCS=https://github.com/Dfam-consortium/RepeatModeler
@@ -95,7 +95,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -136,13 +139,6 @@ check_functions_loaded() {
     if ! declare -F log_time check_val die load_env >/dev/null; then
         echo "ERROR: Sourced $function_script_name but its functions are missing" >&2
         echo "       (an outdated or truncated copy may be in the way - try deleting it)" >&2
-        exit 1
-    fi
-
-    # Make sure the functions were really loaded
-    if ! declare -F log_time check_val >/dev/null; then
-        echo "ERROR: Sourced $function_script_name but its functions are missing" >&2
-        echo "       (an outdated copy may be cached - try deleting it)" >&2
         exit 1
     fi
 }
@@ -216,7 +212,7 @@ outdir=$(realpath -m "$outdir")
 infile=$(realpath "$infile")
 
 # Define outputs based on script parameters
-LOG_DIR="$outdir"/logs
+LOG_DIR=$(realpath -m "$outdir")/logs
 mkdir -p "$LOG_DIR"
 genomeID=$(basename "${infile%.*}")  # Get genome ID for database prefix
 [[ "$run_LTRStruct" == true ]] && LTRStruct_opt="-LTRStruct"
@@ -269,6 +265,6 @@ eval runstats "$TOOL_BINARY" \
 #                               WRAP-UP
 # ==============================================================================
 log_time "Listing files in the output dir:"
-ls -lhd "$outdir"/* 2>/dev/null ||
+ls -lhd "$(realpath "$outdir")"/* 2>/dev/null ||
     log_time "WARNING: No files found in the output dir $outdir"
 final_reporting

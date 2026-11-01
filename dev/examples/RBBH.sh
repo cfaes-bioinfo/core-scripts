@@ -25,19 +25,19 @@ diamond_direction2="$outdir"/"$g2_id"_to_"$g1_id"/diamond_out.tsv
 outfile="$outdir"/RBBH.tsv
 
 # Create single-isoform protein files
-sbatch mcic-scripts/annot/longest_tx.sh -i "$faa1_init" --gtf "$gtf1" -o "$faa_dir"
-sbatch mcic-scripts/annot/longest_tx.sh -i "$faa2_init" --gtf "$gtf2" -o "$faa_dir" 
+sbatch core-scripts/annot/longest-tx.sh -i "$faa1_init" --gtf "$gtf1" -o "$faa_dir"
+sbatch core-scripts/annot/longest-tx.sh -i "$faa2_init" --gtf "$gtf2" -o "$faa_dir" 
 
 # Create DIAMOND databases
 ls -lh "$faa1" "$faa2"
-sbatch mcic-scripts/blast/diamond_db.sh -i "$faa1" -o "$outdir" --db_name "$g1_id".dmnd
-sbatch mcic-scripts/blast/diamond_db.sh -i "$faa2" -o "$outdir" --db_name "$g2_id".dmnd
+sbatch core-scripts/align/diamond_db.sh -i "$faa1" -o "$outdir" --db_name "$g1_id".dmnd
+sbatch core-scripts/align/diamond_db.sh -i "$faa2" -o "$outdir" --db_name "$g2_id".dmnd
 
 # Run DIAMOND
-sbatch mcic-scripts/blast/diamond.sh \
+sbatch core-scripts/align/diamond.sh \
     -i "$faa1" --db "$outdir"/"$g2_id".dmnd -o "$outdir"/"$g1_id"_to_"$g2_id" \
     --max_target_seqs 1 --pct_id "$PCT_ID" --pct_qcov "$PCT_QCOV" --pct_scov "$PCT_SCOV"
-sbatch mcic-scripts/blast/diamond.sh \
+sbatch core-scripts/align/diamond.sh \
     -i "$faa2" --db "$outdir"/"$g1_id".dmnd -o "$outdir"/"$g2_id"_to_"$g1_id" \
     --max_target_seqs 1 --pct_id "$PCT_ID" --pct_qcov "$PCT_QCOV" --pct_scov "$PCT_SCOV"
 

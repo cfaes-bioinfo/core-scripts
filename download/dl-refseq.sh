@@ -3,49 +3,79 @@
 #SBATCH --time=48:00:00
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=4G
-#SBATCH --mail-type=END,FAIL
+#SBATCH --mail-type=FAIL
 #SBATCH --job-name=dl_refseq
-#SBATCH --output=slurm-dl_refseq-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
-DESCRIPTION="Download and concatenate the NCBI RefSeq database"
-SCRIPT_VERSION="2023-12-06"
+DESCRIPTION="Download and concatenate the genomic FASTA files of an NCBI RefSeq release library"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
+TOOL_BINARY=wget
+TOOL_NAME="wget (RefSeq download)"
+TOOL_DOCS=https://ftp.ncbi.nlm.nih.gov/refseq/release/
+VERSION_COMMAND="$TOOL_BINARY --version"
 
-# Defaults - generics
-strict_bash=true
+# Defaults - generic
+# NOTE: 'none' - this only needs wget, which is always available
+env_type=none
+container_url=
+container_dir="$HOME/containers"
+container_path=
+conda_path=
 
 # Constants - tool parameters
 BASE_URL=ftp://ftp.ncbi.nlm.nih.gov/refseq/release
+#? See also https://github.com/DerrickWood/kraken2/issues/115
 
 # ==============================================================================
 #                                   FUNCTIONS
 # ==============================================================================
 script_help() {
-    echo -e "\n                          $0"
-    echo "      (v. $SCRIPT_VERSION by $SCRIPT_AUTHOR, $REPO_URL)"
-    echo "        =============================================================="
-    echo "DESCRIPTION:"
-    echo "  $DESCRIPTION"
-    echo
-    echo "USAGE / EXAMPLE COMMANDS:"
-    echo "  - Basic usage:"
-    echo "      sbatch $0 --lib xx -o results/refseq"
-    echo
-    echo "REQUIRED OPTIONS:"
-    echo "  --lib               <str>   RefSeq library"
-    echo "                                Options are the dir names here: https://ftp.ncbi.nlm.nih.gov/refseq/release/"
-    echo "  -o/--outdir         <dir>   Output dir (will be created if needed)"
-    echo
-    echo "UTILITY OPTIONS:"
-    echo "  --no_strict                 Don't use strict Bash settings ('set -euo pipefail') -- can be useful for troubleshooting"
-    echo "  -h/--help                   Print this help message and exit"
-    echo "  -v                          Print the version of this script and exit"
+    echo -e "
+                        $0
+    v. $SCRIPT_VERSION by $SCRIPT_AUTHOR, $REPO_URL
+            =================================================
+
+DESCRIPTION:
+$DESCRIPTION
+
+USAGE / EXAMPLE COMMANDS:
+  - Basic usage example:
+      sbatch $0 --lib fungi -o results/refseq
+
+REQUIRED OPTIONS:
+  --lib               <str>   RefSeq library: one of the dir names at
+                              $BASE_URL
+                              (e.g. 'fungi', 'plant', 'viral', 'bacteria')
+  -o/--outdir         <dir>   Output dir (will be created if needed)
+
+OTHER KEY OPTIONS:
+  --more_opts         <str>   Quoted string with one or more additional options
+                              for wget
+
+OUTPUT:
+  - '<outdir>/refseq_<lib>.fna.gz': all of the library's genomic FASTA files,
+    concatenated (still gzipped)
+  - The separate downloaded '*genomic.fna.gz' files
+  Alongside these, '<outdir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of wget
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
+UTILITY OPTIONS:
+  -h/--help                   Print this help message
+  -v/--version                Print script and wget versions
+"
 }
 
 # Function to source the script with Bash functions
@@ -55,7 +85,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -101,27 +134,32 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
 # ==============================================================================
 # Initiate variables
+version_only=false  # When true, just print tool & script version info and exit
 refseq_lib=
 outdir=
 more_opts=
 threads=
 
-# Parse command-line args
+# Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        --lib )             shift && refseq_lib=$1 ;;
-        -o | --outdir )     shift && outdir=$1 ;;
-        --more_opts )       shift && more_opts=$1 ;;
-        --no_strict )       strict_bash=false ;;
+        --lib )             check_val "$1" "${2:-}"; shift; refseq_lib=$1 ;;
+        -o | --outdir )     check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
         -h | --help )       script_help; exit 0 ;;
+        -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
     esac
     shift
@@ -130,21 +168,29 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-[[ "$strict_bash" == true ]] && set -euo pipefail
+# Print version info and exit, if requested
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$refseq_lib" ]] && die "No RefSeq library specified, do so with --lib" "$all_opts"
 [[ -z "$outdir" ]] && die "No output dir specified, do so with -o/--outdir" "$all_opts"
 
-# Define outputs based on script parameters
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
-outfile="$outdir"/refseq_"$refseq_lib".fa
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
 
-# NCBI key
-export NCBI_API_KEY=34618c91021ccd7f17429b650a087b585f08
-#? https://ftp.ncbi.nlm.nih.gov/refseq/release/
-#? See also https://github.com/DerrickWood/kraken2/issues/115
+# Define outputs based on script parameters
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR"
+outfile="$outdir"/refseq_"$refseq_lib".fna.gz
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -152,22 +198,34 @@ export NCBI_API_KEY=34618c91021ccd7f17429b650a087b585f08
 log_time "Starting script $SCRIPT_NAME, version $SCRIPT_VERSION"
 echo "=========================================================================="
 echo "All options passed to this script:        $all_opts"
+echo "Working directory:                        $PWD"
+echo
 echo "RefSeq library:                           $refseq_lib"
 echo "Output dir:                               $outdir"
+echo "Output file:                              $outfile"
+[[ -n $more_opts ]] && echo "Additional options for wget:              $more_opts"
+set_threads "$IS_SLURM"
 [[ "$IS_SLURM" == true ]] && slurm_resources
 
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+load_env
+
+# NOTE: the URL is quoted so that wget, not the shell, expands the FTP wildcard
 log_time "Starting the download..."
-runstats wget \
-    "$BASE_URL"/"$refseq_lib"/*genomic.fna.gz \
-    -P "$outdir"
+eval runstats "$TOOL_BINARY" \
+    "'$BASE_URL/$refseq_lib/*genomic.fna.gz'" \
+    -P "$outdir" \
+    $more_opts
 
-# Concatenate the FASTQ files
+# Concatenated gzip files form a valid gzip file, so no need to unzip first
 log_time "Concatenating the FASTA files..."
-runstats cat "$outdir"/*genomic.fna.gz > "$outfile"
+cat "$outdir"/*genomic.fna.gz > "$outfile"
 
+# ==============================================================================
+#                               WRAP-UP
+# ==============================================================================
 log_time "Listing the main output file:"
 ls -lh "$outfile"
-final_reporting "$LOG_DIR"
+final_reporting

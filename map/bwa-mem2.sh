@@ -5,35 +5,37 @@
 #SBATCH --mem=40G
 #SBATCH --mail-type=FAIL
 #SBATCH --job-name=bwa-mem2
-#SBATCH --output=slurm-bwa-mem2-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
-DESCRIPTION="Map short reads to a reference using BWA MEM, and output a sorted BAM file and a 'samtools flagstat' QC stats file"
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
-SCRIPT_VERSION="2026-03-12"
+DESCRIPTION="Map short reads to a reference using BWA MEM, and output a sorted and indexed BAM file and a 'samtools flagstat' QC stats file"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
-TOOL_BINARY=
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
+TOOL_BINARY=bwa-mem2
 TOOL_NAME=BWA-MEM2
 TOOL_DOCS=https://github.com/bwa-mem2/bwa-mem2
-VERSION_COMMAND="bwa-mem2 version | head -n2"
+VERSION_COMMAND='bwa-mem2 version 2>/dev/null && ${CONTAINER_PREFIX:-} samtools --version | head -n 1'
 
-# Defaults - generics
-env_type=container                  # Use a 'conda' env or a Singularity 'container'
-conda_path=
-# Container has bwa-mem2 2.2.1 and samtools 1.23
-container_url=oras://community.wave.seqera.io/library/bwa-mem2_samtools:476d7bb598607d10
-container_dir="$HOME/containers"
-container_path=
+# Defaults - generic
+env_type=container          # 'conda' / 'container' / 'none'
+# With bwa-mem2 2.3 and samtools 1.25
+# (NOTE: bwa-mem2 2.3 still reports its version as 2.2.1)
+container_url=oras://community.wave.seqera.io/library/bwa-mem2_samtools:a780ba1fc3919ad3
+container_dir="$HOME/containers" # Where to download a container to (if needed)
+container_path=             # Full path to a pre-downloaded container image
+conda_path=                 # Full path to a Conda environment to use
 
-# Option defaults
+# Defaults - tool parameters
 single_end=false            # Assume that reads are PE
 use_secondary=true          # Use bwa mem's -M option: output additional shorter hits as secondary
-
 
 # ==============================================================================
 #                                   FUNCTIONS
@@ -46,17 +48,19 @@ script_help() {
 
 DESCRIPTION:
 $DESCRIPTION
-    
+
 USAGE / EXAMPLE COMMANDS:
   - Basic usage example:
-      sbatch $0 -i TODO -o results/TODO
-    
+      sbatch $0 -i data/fastq/A_R1.fastq.gz --index_dir results/bwa_index -o results/bwa
+  - Pass extra options to $TOOL_NAME (note the quoting):
+      sbatch $0 -i data/fastq/A_R1.fastq.gz --index_dir results/bwa_index -o results/bwa --more_opts \"-k 25\"
+
 REQUIRED OPTIONS:
   -i/--R1             <file>  Input FASTQ file (for paired-end: only pass R1;
                               R2 will be inferred)
   --index_dir         <dir>   Input genome index directory (with bwa index files)
   -o/--outdir         <dir>   Output dir (will be created if needed)
-    
+
 OTHER KEY OPTIONS:
   --no_secondary              Don't use BWA MEM's '-M' option to output shorter
                               additional hits as 'secondary'                    [default: use -M]
@@ -64,17 +68,29 @@ OTHER KEY OPTIONS:
   --single_end                Reads are single-end - don't look for R2 file     [default: PE reads]
   --more_opts         <str>   Quoted string with one or more additional options
                               for $TOOL_NAME
-    
+
+OUTPUT:
+  - <outdir>/<sample ID>.bam + .bam.bai
+  - <outdir>/flagstat/<sample ID>.flagstat
+
+  Alongside these, '<outdir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script, $TOOL_NAME, and Samtools
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
 UTILITY OPTIONS:
-  --env_type          <str>   Whether to use a Singularity/Apptainer container  [default: $env_type]
-                              ('container') or a Conda environment ('conda') 
-  --container_url     <str>   URL to download a container from                  [default (if any): $container_url]
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
   --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
-  --container_path    <file>  Local container image file ('.sif') to use        [default (if any): $container_path]
-  --conda_path        <dir>   Full path to a Conda environment to use           [default (if any): $conda_path]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
   -h/--help                   Print this help message
-  -v/--version                Print script and $TOOL_NAME versions
-    
+  -v/--version                Print script, $TOOL_NAME, and Samtools versions
+
 TOOL DOCUMENTATION:
   $TOOL_DOCS
 "
@@ -87,7 +103,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -133,8 +152,11 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
@@ -151,20 +173,21 @@ more_opts=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i | --R1 )         shift && infile=$1 ;;
-        --index_dir )       shift && index_dir=$1 ;;
-        -o | --outdir )     shift && outdir=$1 ;;
+        -i | --R1 )         check_val "$1" "${2:-}"; shift; infile=$1 ;;
+        --index_dir )       check_val "$1" "${2:-}"; shift; index_dir=$1 ;;
+        -o | --outdir )     check_val "$1" "${2:-}"; shift; outdir=$1 ;;
         --single_end )      single_end=true ;;
         --no_secondary )    use_secondary=false ;;
-        --readgroup )       shift && readgroup_string=$1 ;;
-        --more_opts )       shift && more_opts=$1 ;;
-        --env_type )        shift && env_type=$1 ;;
-        --conda_path )      shift && conda_path=$1 ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 ;;
-        --container_path )  shift && container_path=$1 ;;
+        --readgroup )       check_val "$1" "${2:-}"; shift; readgroup_string=$1 ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
         -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
@@ -175,12 +198,19 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$infile" ]] && die "No input FASTQ file specified, do so with -i/--R1" "$all_opts"
@@ -190,25 +220,21 @@ load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$containe
 [[ ! -d "$index_dir" ]] && die "Input index dir $index_dir does not exist"
 
 # Determine R2 file, output prefix, etc
-if [[ -n "$infile" ]]; then
-    R1_basename=$(basename "$infile" | sed -E 's/.fa?s?t?q.gz//')
-    
-    if [[ "$single_end" == false ]]; then
-        R1_suffix=$(echo "$infile" | sed -E 's/.*(_R?1).*fa?s?t?q.gz/\1/')
-        sampleID=${R1_basename/"$R1_suffix"/}
+R1_basename=$(basename "$infile" | sed -E 's/.fa?s?t?q.gz//')
+if [[ "$single_end" == false ]]; then
+    R1_suffix=$(echo "$infile" | sed -E 's/.*(_R?1).*fa?s?t?q.gz/\1/')
+    sampleID=${R1_basename/"$R1_suffix"/}
 
-        # Determine name of R2 file
-        if [[ -z "$R2" ]]; then
-            R2_suffix=${R1_suffix/1/2}
-            R2=${infile/$R1_suffix/$R2_suffix}
-        fi
-        
-        [[ ! -f "$R2" ]] && die "R2 input file $R2 does not exist"
-        [[ "$infile" == "$R2" ]] && die "Input file R1 is the same as R2 ($infile)"
-    
-    else
-        sampleID="$R1_basename"
+    # Determine name of R2 file
+    if [[ -z "$R2" ]]; then
+        R2_suffix=${R1_suffix/1/2}
+        R2=${infile/$R1_suffix/$R2_suffix}
     fi
+
+    [[ ! -f "$R2" ]] && die "R2 input file $R2 does not exist"
+    [[ "$infile" == "$R2" ]] && die "Input file R1 is the same as R2 ($infile)"
+else
+    sampleID="$R1_basename"
 fi
 
 # Reference index prefix
@@ -220,12 +246,20 @@ index_prefix=$(find "$index_dir" -name "*amb" | head -n 1 | sed 's/.amb//')
 # Other
 [[ -n "$readgroup_string" ]] && readgroup_arg="-R $readgroup_string"
 if [[ "$use_secondary" == true ]]; then secondary_arg="-M"; else secondary_arg=; fi
-bam=$outdir/"$sampleID".bam
-flagstat_file="$outdir"/flagstat/"$sampleID".flagstat
+
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
 
 # Define outputs based on script parameters
-LOG_DIR="$outdir"/logs 
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+bam=$outdir/"$sampleID".bam
+flagstat_file="$outdir"/flagstat/"$sampleID".flagstat
+LOG_DIR=$(realpath -m "$outdir")/logs
 mkdir -p "$LOG_DIR" "$outdir"/flagstat
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -233,6 +267,8 @@ mkdir -p "$LOG_DIR" "$outdir"/flagstat
 log_time "Starting script $SCRIPT_NAME, version $SCRIPT_VERSION"
 echo "=========================================================================="
 echo "All options passed to this script:        $all_opts"
+echo "Working directory:                        $PWD"
+echo
 echo "Input (R1) FASTQ file:                    $infile"
 [[ -n "$R2" ]] && echo "Input R2 FASTQ file:                      $R2"
 echo "Reads are single end:                     $single_end"
@@ -241,29 +277,35 @@ echo "Index prefix:                             $index_prefix"
 echo "Output BAM file:                          $bam"
 echo "Output flagstat file:                     $flagstat_file"
 [[ -n "$readgroup_string" ]] && echo "Readgroup string:                         $readgroup_string"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 [[ -n $more_opts ]] && echo "Additional options for $TOOL_NAME:        $more_opts"
 log_time "Listing the input file(s):"
-ls -lh "$infile"
+ls -lh "$infile" ${R2:+"$R2"}
 set_threads "$IS_SLURM"
 [[ "$IS_SLURM" == true ]] && slurm_resources
 
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+samtools_binary="${CONTAINER_PREFIX:-} samtools"
+
+# Run the tool
+# NOTE: '${R2:+"$R2"}' passes nothing at all (rather than an empty argument)
+#       when the reads are single-end
 log_time "Running $TOOL_NAME..."
-runstats $TOOL_BINARY bwa-mem2 mem \
+runstats $TOOL_BINARY mem \
     -t "$threads" \
     $readgroup_arg \
     $secondary_arg \
     $more_opts \
     "$index_prefix" \
     "$infile" \
-    "$R2" |
-    runstats $TOOL_BINARY samtools sort \
+    ${R2:+"$R2"} |
+    runstats $samtools_binary sort \
     --threads "$threads" \
     -o "$bam" -
-
-#-o "$outdir"/test.sam \
 
 #? Useful bwa flags:
 #?  -t nr of threads
@@ -271,17 +313,19 @@ runstats $TOOL_BINARY bwa-mem2 mem \
 #?  -M shorter split reads are output as secondary alignments, for Picard compatibility
 #?  -R "@RG\tID:group1\tSM:$IND\tPL:illumina\tLB:lib1"
 
+log_time "Indexing the BAM file..."
+runstats $samtools_binary index -@ "$threads" "$bam"
+
 # Get mapping stats
 log_time "Getting mapping stats with Samtools flagstat:"
-$TOOL_BINARY samtools flagstat "$bam" > "$flagstat_file"
+$samtools_binary flagstat "$bam" > "$flagstat_file"
 
 # ==============================================================================
 #                               WRAP-UP
 # ==============================================================================
-# List the output
 log_time "Listing the output BAM file:"
 ls -lh "$bam"
 log_time "Number of mapped reads:"
 grep "primary mapped" "$flagstat_file"
-[[ -n "$R2" ]] && grep "properly paired" "$flagstat_file" 
-final_reporting "$LOG_DIR"
+[[ -n "$R2" ]] && grep "properly paired" "$flagstat_file"
+final_reporting

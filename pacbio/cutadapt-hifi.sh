@@ -15,10 +15,10 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Screen PacBio HiFi reads for residual SMRTbell adapter/primer sequences with Cutadapt, discarding affected reads entirely (as HiFiAdapterFilt does)"
-SCRIPT_VERSION="2026-10-18"
+SCRIPT_VERSION="2026-11-01"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=cutadapt
 TOOL_NAME=Cutadapt
 TOOL_DOCS=https://cutadapt.readthedocs.io
@@ -93,7 +93,8 @@ OUTPUT:
     command.txt     - The command that was run, plus this script's Git commit
     versions.txt    - Versions of this script and of $TOOL_NAME
     shell_env.txt   - The shell environment (credential-like values redacted)
-    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out    - A copy of the Slurm log (when run as a Slurm job)
 
 UTILITY OPTIONS:
   --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
@@ -113,10 +114,15 @@ TOOL DOCUMENTATION:
 
 # Function to source the script with Bash functions
 source_function_script() {
-    local is_slurm=${1:-false}
+    # NOTE: the argument is optional - some call sites pass none and rely on
+    #       the IS_SLURM global instead
+    local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -125,31 +131,38 @@ source_function_script() {
         SCRIPT_NAME=$(basename "$0")
     fi
     function_script_name="$(basename "$FUNCTION_SCRIPT_URL")"
-    function_script_path="$script_dir"/../dev/"$function_script_name"
 
-    # Download the function script if needed, then source it
-    if [[ -s "$function_script_path" ]]; then
-        source "$function_script_path"
-    else
-        if [[ ! -s "$function_script_name" ]]; then
-            echo "Can't find script with Bash functions ($function_script_name), downloading from GitHub..."
-            # Download to a temp file, then move into place, so that concurrent
-            # jobs can never source a half-written file
-            tmp_script=$(mktemp "$function_script_name".XXXXXX)
-            if ! wget -q "$FUNCTION_SCRIPT_URL" -O "$tmp_script"; then
-                rm -f "$tmp_script"
-                echo "ERROR: Failed to download $FUNCTION_SCRIPT_URL" >&2
-                exit 1
-            fi
-            mv -f "$tmp_script" "$function_script_name"
+    # Look for a local copy first, in order of preference, and only download as a
+    # last resort: the download writes into the working dir, which many jobs share
+    for candidate in "$script_dir"/../dev/"$function_script_name" \
+                     "$script_dir"/../core-scripts/dev/"$function_script_name" \
+                     "$function_script_name"; do
+        if [[ -s "$candidate" ]]; then
+            source "$candidate"
+            check_functions_loaded
+            return 0
         fi
-        source "$function_script_name"
-    fi
+    done
 
-    # Make sure the functions were really loaded
-    if ! declare -F log_time check_val >/dev/null; then
+    # Download to a temp file, then move into place, so that concurrent jobs
+    # can never source a half-written file
+    echo "Can't find script with Bash functions ($function_script_name), downloading from GitHub..."
+    tmp_script=$(mktemp "$function_script_name".XXXXXX)
+    if ! wget -q "$FUNCTION_SCRIPT_URL" -O "$tmp_script"; then
+        rm -f "$tmp_script"
+        echo "ERROR: Failed to download $FUNCTION_SCRIPT_URL" >&2
+        exit 1
+    fi
+    mv -f "$tmp_script" "$function_script_name"
+    source "$function_script_name"
+    check_functions_loaded
+}
+
+# Make sure the function script really provided the functions we rely on
+check_functions_loaded() {
+    if ! declare -F log_time check_val die load_env >/dev/null; then
         echo "ERROR: Sourced $function_script_name but its functions are missing" >&2
-        echo "       (an outdated copy may be cached - try deleting it)" >&2
+        echo "       (an outdated or truncated copy may be in the way - try deleting it)" >&2
         exit 1
     fi
 }
@@ -244,7 +257,8 @@ echo "Working directory:                        $PWD"
 echo
 echo "Input file:                               $infile"
 echo "Output dir:                               $outdir"
-echo "Sample name:                              $sample"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
+echo "Sample name:                            $sample"
 echo "Min. match length, blunt adapter:         $min_overlap_blunt"
 echo "Min. match length, C2 primer:             $min_overlap_c2"
 echo "Max. error rate:                          $max_error_rate"

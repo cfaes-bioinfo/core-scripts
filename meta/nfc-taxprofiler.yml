@@ -1,11 +1,11 @@
 # Example/template parameter file for the Nextflow/nf-core taxprofiler pipeline (https://nf-co.re/taxprofiler)
-# Use with the shell script mcic-scripts/meta/nfcore_taxprofiler.sh
-# Jelmer Poelstra, last edited 2025-01-25 (https://github.com/mcic-osu/mcic-scripts)
+# Use with the shell script core-scripts/meta/nfc-taxprofiler.sh
+# Jelmer Poelstra, last edited 2026-10-31 (https://github.com/cfaes-bioinfo/core-scripts)
 
 # ==============================================================================
 #           PIPELINE PARAMETERS THAT SHOULD *NOT* BE SPECIFIED HERE
 # ==============================================================================
-# When using the script mcic-scripts/meta/nfcore_taxprofiler.sh,
+# When using the script core-scripts/meta/nfc-taxprofiler.sh,
 # don't use any of the following workflow parameters in this file,
 # but instead, pass those to the script directly:
 ## 'input:'       => Use the shell script's '--fq_dir' or '--samplesheet' option
@@ -13,7 +13,7 @@
 ## 'databases:'   => Use the shell script's '--databases' option
 
 # For building databases, see:
-# https://nf-co.re/taxprofiler/1.2.2/docs/usage/usage/tutorials#retrieving-databases-or-building-custom-databases
+# https://nf-co.re/taxprofiler/2.0.1/docs/usage/tutorials#retrieving-databases-or-building-custom-databases
 
 # ==============================================================================
 #                  WHICH CLASSIFIERS/PROFILERS TO RUN
@@ -33,11 +33,14 @@ run_malt: false
 run_motus: false
 run_kmcp: false
 run_ganon: false
+run_sylph: false
+run_melon: false
+run_metacache: false
 
 # ==============================================================================
 #                         REMOVING HOST OR CONTAMINANT READS
 # ==============================================================================
-# See https://nf-co.re/taxprofiler/1.2.2/docs/usage/usage/tutorials
+# See https://nf-co.re/taxprofiler/2.0.1/docs/usage/tutorials
 perform_shortread_hostremoval: false
 hostremoval_reference: GCF_000819615.1_ViralProj14015_genomic.fna.gz
 

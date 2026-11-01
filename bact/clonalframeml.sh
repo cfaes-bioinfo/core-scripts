@@ -5,33 +5,46 @@
 #SBATCH --mem=50G
 #SBATCH --mail-type=END,FAIL
 #SBATCH --job-name=clonalframeml
-#SBATCH --output=slurm-clonalframeml-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run ClonalFrameML to infer recombination (HGT) in bacterial genomes,
-and run maskrc-svg to mask recombinant regions"
-SCRIPT_VERSION="2025-10-20"
+and run maskrc-svg to mask recombinant regions.
+A starting tree is first built with IQ-TREE or FastTree"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=ClonalFrameML
 TOOL_NAME=ClonalFrameML
 TOOL_DOCS=https://github.com/xavierdidelot/ClonalFrameML
 VERSION_COMMAND="$TOOL_BINARY | head -n 1"
 
-# Defaults - generics
-env_type=conda                  # Use a 'conda' env or a Singularity 'container'
-conda_path=/fs/ess/PAS0471/jelmer/conda/clonalframeml
-container_url=
+# Defaults - generic
+# NOTE: The 'container' env_type is for ClonalFrameML only, IQ-TREE and maskrc-svg
+#       are run from their own containers (below). With the 'conda' env_type,
+#       ClonalFrameML, IQ-TREE and FastTree are all taken from the Conda env.
+env_type=container                  # 'conda' / 'container' / 'none'
+container_url=oras://community.wave.seqera.io/library/clonalframeml:1.20--d09c923f55f837ae
 container_dir="$HOME/containers"
-container_path=/fs/ess/PAS0471/containers/keep/maskrc-svg_for-clonalframeml.img
+container_path=
+conda_path=/fs/ess/PAS0471/jelmer/conda/clonalframeml
 
-# Defaults - parameters
-tree_tool=iqtree            #! NOTE: ClonalFrameML may not accept FastTree trees?! Have had problems with this at least
-force_tree=false            # If tree is found, don't rerun tree-building
+# Defaults - containers for the other tools
+iqtree_container_url=oras://community.wave.seqera.io/library/iqtree:3.1.4--ac1bcca7a98d6055
+iqtree_container_path=              # Default: downloaded to the container dir
+maskrc_container_path=/fs/ess/PAS0471/containers/keep/maskrc-svg_for-clonalframeml.img
+                                    # NOTE: maskrc-svg doesn't work from the Conda env
+
+# Defaults - tool parameters
+tree_tool=iqtree                    # ClonalFrameML may not accept FastTree trees: had problems with this
+force_tree=false                    # If tree is found, don't rerun tree-building
 
 # ==============================================================================
 #                                   FUNCTIONS
@@ -44,30 +57,47 @@ script_help() {
 
 DESCRIPTION:
 $DESCRIPTION
-    
+
 USAGE / EXAMPLE COMMANDS:
   - Basic usage example:
       sbatch $0 -i results/roary/core_gene_alignment.aln -o results/clonalframeml
-    
+  - Pass extra options to $TOOL_NAME (note the quoting):
+      sbatch $0 -i results/roary/core_gene_alignment.aln -o results/clonalframeml --more_opts \"-emsim 100\"
+
 REQUIRED OPTIONS:
   -i/--infile         <file>  Input alignment file from Roary/Panaroo or similar
   -o/--outdir         <dir>   Output dir (will be created if needed)
-    
+
 OTHER KEY OPTIONS:
   --out_prefix        <str>   Output file prefix                                [default: basename of input file]
-  --tree_tool         <str>   Tool to build initial tree: 'iqtree' or 'fasttree'[default: 'iqtree']
-  --force_tree                Even if initial tree file is found, rebuild it    [default: use existing tree]
+  --tree_tool         <str>   Tool to build the initial tree: 'iqtree' or 'fasttree' [default: $tree_tool]
+                              ('fasttree' is only available with '--env_type conda')
+  --force_tree                Even if an initial tree file is found, rebuild it [default: use existing tree]
   --more_opts         <str>   Quoted string with one or more additional options
                               for $TOOL_NAME
-    
+
+OUTPUT:
+  Alongside the tool's own output, '<outdir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
 UTILITY OPTIONS:
-  --container_path    <file>  Local container image file ('.sif') to use        [default: $container_path]
-                              with maskrc-svg
-  --conda_path        <dir>   Full path to a Conda environment to use           [default: $conda_path]
-                              with IQ-Tree and ClonalFrameML
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tools must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download the $TOOL_NAME container from [default: ${container_url:-none}]
+  --container_dir     <str>   Dir to download containers to                     [default: $container_dir]
+  --container_path    <file>  Local $TOOL_NAME container image file ('.sif')    [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
+  --iqtree_container_url <str> URL/URI to download the IQ-TREE container from   [default: ${iqtree_container_url:-none}]
+  --iqtree_container_path <file> Local IQ-TREE container image file ('.sif')    [default: ${iqtree_container_path:-none}]
+  --maskrc_container_path <file> Local container image file with maskrc-svg     [default: $maskrc_container_path]
   -h/--help                   Print this help message
   -v/--version                Print script and $TOOL_NAME versions
-    
+
 TOOL DOCUMENTATION:
   - ClonalFrameML: $TOOL_DOCS
   - maskrc-svg: https://github.com/kwongj/maskrc-svg
@@ -81,7 +111,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -127,8 +160,11 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
@@ -143,16 +179,23 @@ threads=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i | --infile )     shift && infile=$1 ;;
-        -o | --outdir )     shift && outdir=$1 ;;
-        --tree_tool )       shift && tree_tool=$1 ;;
-        --out_prefix )      shift && out_prefix=$1 ;;
+        -i | --infile )     check_val "$1" "${2:-}"; shift; infile=$1 ;;
+        -o | --outdir )     check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        --out_prefix )      check_val "$1" "${2:-}"; shift; out_prefix=$1 ;;
+        --tree_tool )       check_val "$1" "${2:-}"; shift; tree_tool=$1 ;;
         --force_tree )      force_tree=true ;;
-        --more_opts )       shift && more_opts=$1 ;;
-        --conda_path )      shift && conda_path=$1 ;;
-        --container_path )  shift && container_path=$1 ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
+        --iqtree_container_url )  check_val "$1" "${2:-}"; shift; iqtree_container_url=$1 ;;
+        --iqtree_container_path ) check_val "$1" "${2:-}"; shift; iqtree_container_path=$1 ;;
+        --maskrc_container_path ) check_val "$1" "${2:-}"; shift; maskrc_container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
         -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
@@ -163,22 +206,46 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
+[[ "$tree_tool" != "iqtree" && "$tree_tool" != "fasttree" ]] &&
+    die "--tree_tool should be 'iqtree' or 'fasttree' but is '$tree_tool'" "$all_opts"
+[[ "$tree_tool" == "fasttree" && "$env_type" == "container" ]] &&
+    die "FastTree is only available with '--env_type conda'" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$infile" ]] && die "No input file specified, do so with -i/--infile" "$all_opts"
 [[ -z "$outdir" ]] && die "No output dir specified, do so with -o/--outdir" "$all_opts"
 [[ ! -f "$infile" ]] && die "Input file $infile does not exist"
+[[ ! -f "$maskrc_container_path" ]] && die "maskrc-svg container $maskrc_container_path does not exist"
+
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
 
 # Define outputs based on script parameters
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
-mem_gb=4G && [[ "$IS_SLURM" == true ]] && mem_gb=$((8*(SLURM_MEM_PER_NODE / 1000)/10))G
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR"
+mem_gb=4G
+[[ "$IS_SLURM" == true && -n "${SLURM_MEM_PER_NODE:-}" ]] &&
+    mem_gb=$((8 * (SLURM_MEM_PER_NODE / 1000) / 10))G   # 80% of the job's memory
 [[ -z "$out_prefix" ]] && out_prefix=$(basename "${infile%.*}")
+treefile="$outdir"/"$out_prefix".treefile
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -190,6 +257,7 @@ echo "Working directory:                        $PWD"
 echo
 echo "Input file:                               $infile"
 echo "Output dir:                               $outdir"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 echo "Output file prefix:                       $out_prefix"
 echo "Tool to build initial tree:               $tree_tool"
 echo "Force tree-building even if file exists:  $force_tree"
@@ -202,51 +270,77 @@ set_threads "$IS_SLURM"
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
+# Prefix for running IQ-TREE: its own container, unless using a Conda env,
+# which also contains IQ-TREE. A container is only downloaded if needed.
+tree_prefix=
+if [[ "$env_type" == "container" && "$tree_tool" == "iqtree" ]]; then
+    if [[ -z "$iqtree_container_path" ]]; then
+        iqtree_basename=$(basename "$iqtree_container_url")
+        iqtree_container_path="$container_dir"/${iqtree_basename/:/_}.sif
+        if [[ ! -f "$iqtree_container_path" ]]; then
+            log_time "Downloading IQ-TREE container from $iqtree_container_url to $iqtree_container_path"
+            mkdir -p "$container_dir"
+            tmp_sif=$(mktemp "$iqtree_container_path".XXXXXX)
+            apptainer pull --force "$tmp_sif" "$iqtree_container_url" ||
+                { rm -f "$tmp_sif"; die "Failed to download container from $iqtree_container_url"; }
+            mv -f "$tmp_sif" "$iqtree_container_path"
+        fi
+    fi
+    [[ ! -f "$iqtree_container_path" ]] && die "IQ-TREE container $iqtree_container_path does not exist"
+    tree_prefix="apptainer exec $iqtree_container_path"
+fi
+
 # Step 1: Create starting tree
-if [[ ! -f "$outdir"/"$out_prefix".treefile || "$force_tree" == true ]]; then
-    log_time "Running $tree_tool to get a starting tree for ClonalFrameML..."
-    
+if [[ ! -f "$treefile" || "$force_tree" == true ]]; then
+    log_time "Running $tree_tool to get a starting tree for $TOOL_NAME..."
+
     if [[ "$tree_tool" == "iqtree" ]]; then
-        runstats iqtree \
-            -s "$infile" --prefix "$outdir"/"$out_prefix" \
-            -m MFP -fast -redo -nt "$threads" -ntmax "$threads" -mem "$mem_gb"
-    elif [[ "$tree_tool" == "fasttree" ]]; then
-        runstats fasttree -nt -gtr < "$infile" > "$outdir"/"$out_prefix".treefile
+        eval runstats "$tree_prefix" iqtree \
+            -s "$(printf '%q' "$infile")" \
+            --prefix "$(printf '%q' "$outdir"/"$out_prefix")" \
+            -m MFP -fast -redo -T "$threads" -mem "$mem_gb"
+    else
+        eval runstats fasttree -nt -gtr \
+            < "$(printf '%q' "$infile")" \
+            > "$(printf '%q' "$treefile")"
     fi
 else
-    log_time "Tree file $outdir/$out_prefix.treefile exists, skipping tree-building..."
+    log_time "Tree file $treefile exists, skipping tree-building..."
 fi
 log_time "Tree file:"
-ls -lh "$outdir"/"$out_prefix".treefile
+ls -lh "$treefile"
 
 # Step 2: Run ClonalFrameML
 if [[ ! -s "$outdir"/"$out_prefix".labelled_tree.newick ]]; then
-    log_time "Running ClonalFrameML..."
-    runstats $TOOL_BINARY \
-        "$outdir"/"$out_prefix".treefile \
-        "$infile" \
-        "$outdir"/"$out_prefix" \
+    log_time "Running $TOOL_NAME..."
+    eval runstats "$TOOL_BINARY" \
+        "$(printf '%q' "$treefile")" \
+        "$(printf '%q' "$infile")" \
+        "$(printf '%q' "$outdir"/"$out_prefix")" \
         $more_opts
 else
-    log_time "ClonalFrameML output file $outdir/$out_prefix.labelled_tree.newick exists, skipping ClonalFrameML..."
+    log_time "$TOOL_NAME output file $outdir/$out_prefix.labelled_tree.newick exists, skipping $TOOL_NAME..."
 fi
 
-# Step 3:Run maskrc-svg.py to HGT-mask the alignment
-#  (Have to run maskrc-svg.py using a container because the Conda env doesn't work)
+# Step 3: Run maskrc-svg.py to HGT-mask the alignment
+# NOTE: It has to be run from a container because the Conda env doesn't work
+#       '--symbol' is the symbol used for masking (default: '?')
+#       The positional argument is the prefix used for ClonalFrameML (or Gubbins) output files
 log_time "Running maskrc-svg.py..."
-runstats apptainer exec "$container_path" \
+runstats apptainer exec "$maskrc_container_path" \
     maskrc-svg.py \
     --aln "$infile" \
     --symbol '-' \
     --out "$outdir"/"$out_prefix".masked.aln \
     "$outdir"/"$out_prefix"
 
-#? --symbol CHAR        symbol to use for masking (default="?")
-#? The positional argument is the prefix used for ClonalFrameML (or Gubbins) output files
-
 # ==============================================================================
 #                               WRAP-UP
 # ==============================================================================
 log_time "Listing files in the output dir:"
-ls -lhd "$(realpath "$outdir")"/*
-final_reporting "$LOG_DIR"
+ls -lhd "$(realpath "$outdir")"/* 2>/dev/null ||
+    log_time "WARNING: No files found in the output dir $outdir"
+final_reporting   # Note: reads the LOG_DIR global, takes no args

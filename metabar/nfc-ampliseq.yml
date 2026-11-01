@@ -1,17 +1,30 @@
 # Example/template parameter file for the Nextflow/nf-core ampliseq pipeline (https://nf-co.re/ampliseq)
-# Use with the script mcic-scripts/metabar/nfcore_ampliseq.sh
-# Jelmer Poelstra, last edited 2026-09-02 (https://github.com/mcic-osu/mcic-scripts)
+# Use with the script core-scripts/metabar/nfc-ampliseq.sh
+# For workflow version 3.x (parameter names differ from 2.x)
+# Jelmer Poelstra, last edited 2026-10-31 (https://github.com/cfaes-bioinfo/core-scripts)
 
 # ==============================================================================
 #                         INPUT AND OUTPUT FILES
 # ==============================================================================
-# Folder with FASTQ files (all will be used)
-input_folder: '/path/to/folder/with/FASTQ/files'
-
-# FASTQ file extension pattern -- adjust as necessary
-extension: '/*_R{1,2}_001.fastq.gz'
+# Samplesheet (TSV/CSV) with columns 'sample', 'fastq_1', 'fastq_2'
+#  - Optional columns: 'run' (sequencing run ID), 'control', 'quant_reading' (see 'decontam' below)
+#  - Sample IDs must start with a letter and can only contain letters, numbers, and underscores
+#  - See https://nf-co.re/ampliseq/usage#samplesheet-input
+#  - Example code to create a samplesheet from a dir with paired-end FASTQ files:
+#> fqdir=data/fastq
+#> samplesheet=data/meta/samplesheet.tsv
+#> printf "sample\tfastq_1\tfastq_2\n" > "$samplesheet"
+#> for R1 in "$fqdir"/*_R1_001.fastq.gz; do
+#>     R2=${R1/_R1_001.fastq.gz/_R2_001.fastq.gz}
+#>     # Sample ID from file name: replace disallowed characters with '_',
+#>     # and prepend 'S' if the ID doesn't start with a letter
+#>     sample=$(basename "$R1" _R1_001.fastq.gz | sed -E 's/[^A-Za-z0-9_]/_/g; s/^([^A-Za-z])/S\1/')
+#>     printf "%s\t%s\t%s\n" "$sample" "$(realpath "$R1")" "$(realpath "$R2")"
+#> done >> "$samplesheet"
+input: '/path/to/samplesheet.tsv'
 
 # Metadata file: plain-text TSV with sample IDs in the first column named 'ID'
+#  - Sample IDs should match those in the samplesheet
 #  - This is optional (i.e., can be commented out) and will only affect output downstream of ASV inference
 #  - Example file format (see also https://nf-co.re/ampliseq/usage#metadata)
 #> ID        treatment
@@ -29,8 +42,8 @@ metadata_category: 'treatment'
 metadata_category_barplot: 'treatment'
 
 # Forward and reverse primer sequences:
-FW_primer: 'CCTACGGGNGGCWGCAG'
-RV_primer: 'GACTACHVGGGTATCTAATCC'
+primer_fwd: 'CCTACGGGNGGCWGCAG'
+primer_rev: 'GACTACHVGGGTATCTAATCC'
 # V3-V4: CCTACGGGNGGCWGCAG - GACTACHVGGGTATCTAATCC
 # V4-V5: GAGTGCCAGCMGCCGCGGTAA - ACGGACTACHVGGGTWTCTAAT
 
@@ -76,14 +89,17 @@ filter_ssu: 'bac'
 #    NOTE: Below option is suitable for 16S
 exclude_taxa: 'mitochondria,chloroplast,archaea'
 
-# Whether data is 16S or ITS: false => 16S / true => ITS
-illumina_pe_its: false
+# Whether the amplicon has a large length variability, as for ITS:
+# false => 16S / true => ITS
+illumina_pe_readthrough: false
 
 # Reference taxonomy for taxonomic classification of ASVs
 # (Check https://nf-co.re/ampliseq/parameters#dada_ref_taxonomy for database version info!)
 # - For 16S, use the Silva database as in the example entry below
-# - For ITS, use: 'unite-fungi=9.0'
-dada_ref_taxonomy: 'silva=138'
+#   (the pipeline's default is the SBDI-GTDB database: 'sbdi-gtdb')
+# - For ITS, use: 'unite-fungi=10.0'
+# - Note: the top rank is named 'Domain' (in 2.x: 'Kingdom') for databases like Silva and GTDB
+dada_ref_taxonomy: 'silva=138.2'
 #dada_ref_tax_custom     # Use to point to a custom FASTA file
 #dada_assign_taxlevels: Domain,Subdomain,Class,Order,Family,Genus,Species
 
@@ -96,7 +112,7 @@ addsh: false
 # ==============================================================================
 # I would recommend the below settings for most or all datasets:
 
-# DADA2 ASV inference method, one of: 'independent' / 'pooled' / 'pseudo'
+# DADA2 ASV inference method, one of: 'independent' / 'pooled' (default) / 'pseudo'
 sample_inference: 'pseudo'
 
 # Min. ASV frequency (rarer will be filtered out)
@@ -111,5 +127,5 @@ ignore_failed_filtering: true
 # ref_taxonomy_storage: '/path/to/shared/ref_taxonomy_cache'
 
 # Contaminant removal with the 'decontam' R package: 'none' (default) / 'decontaminate' / 'notcontaminant'
-# - Requires a 'control' and/or 'quant_reading' column in the metadata file
+# - Requires a 'control' and/or 'quant_reading' column in the samplesheet
 # decontam: 'none'

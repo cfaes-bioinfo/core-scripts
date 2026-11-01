@@ -1,32 +1,36 @@
 #!/usr/bin/env bash
 #SBATCH --account=PAS0471
-#SBATCH --time=6:00:00
-#SBATCH --cpus-per-task=10
+#SBATCH --time=24:00:00
+#SBATCH --cpus-per-task=1
 #SBATCH --mem=40G
 #SBATCH --mail-type=FAIL
 #SBATCH --job-name=freebayes
-#SBATCH --output=slurm-freebayes-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
-DESCRIPTION="Run FreeBayes for variant calling"
-SCRIPT_VERSION="2026-03-22"
+DESCRIPTION="Run FreeBayes for variant calling, producing a bgzipped, indexed VCF file.
+FreeBayes itself is single-threaded"
+SCRIPT_VERSION="2026-11-01"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=freebayes
 TOOL_NAME=FreeBayes
 TOOL_DOCS=https://github.com/freebayes/freebayes
 VERSION_COMMAND="$TOOL_BINARY --version"
 
-# Defaults - generics
-env_type=container                  # Use a 'conda' env or a Singularity 'container'
-conda_path=
+# Defaults - generic
+env_type=container          # 'conda' / 'container' / 'none'
 container_url=oras://community.wave.seqera.io/library/freebayes:1.3.10--d8c0349f8e346ad1
-container_dir="$HOME/containers"
-container_path=
+container_dir="$HOME/containers" # Where to download a container to (if needed)
+container_path=             # Full path to a pre-downloaded container image
+conda_path=
 
 # Constants - tool parameters
 PLOIDY=2
@@ -42,33 +46,45 @@ script_help() {
 
 DESCRIPTION:
 $DESCRIPTION
-    
+
 USAGE / EXAMPLE COMMANDS:
   - Basic usage example:
       sbatch $0 --bam results/sample.bam --ref_fasta reference.fa -o results/sample.vcf.gz
-    
+  - Pass extra options to $TOOL_NAME (note the quoting):
+      sbatch $0 --bam_list bams.txt --ref_fasta reference.fa -o results/all.vcf.gz \\
+        --more_opts \"--min-alternate-count 3\"
+
 REQUIRED OPTIONS:
   --ref_fasta         <file>  Input reference FASTA file
-  -o/--vcf            <file>  Output gzipped VCF file (extension 'vcf.gz')
+  -o/--vcf            <file>  Output bgzipped VCF file (extension 'vcf.gz')
   USE ONE OF THE FOLLOWING TO SPECIFY INPUT BAM FILE(S):
   --bam               <file>  Input BAM file
   --bam_list          <file>  A file listing all BAM files to be used
-    
+
 OTHER KEY OPTIONS:
   --allsites                  Output ALL sites in the VCF, not just variants
   --more_opts         <str>   Quoted string with one or more additional options
                               for $TOOL_NAME
-    
+
+OUTPUT:
+  Alongside the VCF file (and its '.tbi' index), '<vcf dir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
 UTILITY OPTIONS:
-  --env_type          <str>   Whether to use a Singularity/Apptainer container  [default: $env_type]
-                              ('container') or a Conda environment ('conda') 
-  --container_url     <str>   URL to download a container from                  [default (if any): $container_url]
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
   --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
-  --container_path    <file>  Local container image file ('.sif') to use        [default (if any): $container_path]
-  --conda_path        <dir>   Full path to a Conda environment to use           [default (if any): $conda_path]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
   -h/--help                   Print this help message
   -v/--version                Print script and $TOOL_NAME versions
-    
+
 TOOL DOCUMENTATION:
   $TOOL_DOCS
 "
@@ -81,7 +97,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -127,8 +146,13 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
+
+
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
@@ -136,26 +160,31 @@ source_function_script $IS_SLURM
 # Initiate variables
 version_only=false  # When true, just print tool & script version info and exit
 ref_fasta=
-bam= && bam_list= && bam_opt=
+bam=
+bam_list=
+bam_opt=
 vcf=
+allsites=false
+allsites_opt=
 more_opts=
 threads=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        --ref_fasta )       shift && ref_fasta=$1 ;;
-        --bam )             shift && bam=$1 ;;
-        --bam_list )        shift && bam_list=$1 ;;
-        -o | --vcf )        shift && vcf=$1 ;;
-        --allsites )        allsites=true && allsites_opt=--report-monomorphic;;
-        --more_opts )       shift && more_opts=$1 ;;
-        --env_type )        shift && env_type=$1 ;;
-        --conda_path )      shift && conda_path=$1 ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 ;;
-        --container_path )  shift && container_path=$1 ;;
+        --ref_fasta )       check_val "$1" "${2:-}"; shift; ref_fasta=$1 ;;
+        --bam )             check_val "$1" "${2:-}"; shift; bam=$1 ;;
+        --bam_list )        check_val "$1" "${2:-}"; shift; bam_list=$1 ;;
+        -o | --vcf )        check_val "$1" "${2:-}"; shift; vcf=$1 ;;
+        --allsites )        allsites=true; allsites_opt=--report-monomorphic ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
         -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
@@ -166,27 +195,47 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$ref_fasta" ]] && die "No reference FASTA file specified, do so with --ref_fasta" "$all_opts"
 [[ -z "$bam" && -z "$bam_list" ]] && die "No BAM file specified, do so with --bam or --bam_list" "$all_opts"
+[[ -n "$bam" && -n "$bam_list" ]] && die "Use only one of --bam and --bam_list" "$all_opts"
 [[ -z "$vcf" ]] && die "No output VCF file specified, do so with -o/--vcf" "$all_opts"
+[[ "$vcf" != *.gz ]] && die "The output VCF file is bgzipped and should have extension '.vcf.gz'" "$all_opts"
 [[ ! -f "$ref_fasta" ]] && die "Reference FASTA file $ref_fasta does not exist"
 [[ -n "$bam" && ! -f "$bam" ]] && die "BAM file $bam does not exist"
 [[ -n "$bam_list" && ! -f "$bam_list" ]] && die "BAM list file $bam_list does not exist"
 
 # Define outputs based on script parameters
 outdir=$(dirname "$vcf")
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
+
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
+
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR"
+
 # Set BAM option
 [[ -n "$bam" ]] && bam_opt="--bam $bam"
 [[ -n "$bam_list" ]] && bam_opt="--bam-list $bam_list"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -200,8 +249,10 @@ echo "Reference FASTA file:                     $ref_fasta"
 [[ -n "$bam" ]] && echo "BAM file:                                 $bam"
 [[ -n "$bam_list" ]] && echo "BAM list file:                            $bam_list"
 echo "Output VCF file:                          $vcf"
+echo "Ploidy:                                   $PLOIDY"
+echo "Output all sites in the VCF:              $allsites"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 [[ -n $more_opts ]] && echo "Additional options for $TOOL_NAME:        $more_opts"
-[[ "$allsites" == true ]] && echo "All sites option enabled:                 $allsites_opt"
 log_time "Listing the input file(s):"
 ls -lh "$ref_fasta"
 [[ -n "$bam" ]] && ls -lh "$bam"
@@ -216,18 +267,28 @@ set_threads "$IS_SLURM"
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
+# Run the tool
+# NOTE: FreeBayes writes an uncompressed VCF to stdout, so bgzip it and index it
+#       (bgzip/tabix are available in the container; the prefix is empty with Conda)
 log_time "Running $TOOL_NAME..."
-runstats $TOOL_BINARY \
-    -f "$ref_fasta" \
+eval runstats "$TOOL_BINARY" \
+    --fasta-reference "$ref_fasta" \
     --ploidy "$PLOIDY" \
-    --vcf "$vcf" \
     $bam_opt \
     $allsites_opt \
-    $more_opts
+    $more_opts |
+    ${CONTAINER_PREFIX:-} bgzip -c > "$vcf"
+
+log_time "Indexing the output VCF file..."
+${CONTAINER_PREFIX:-} tabix -f -p vcf "$vcf"
 
 # ==============================================================================
 #                               WRAP-UP
 # ==============================================================================
 log_time "Listing files in the output dir:"
-ls -lhd "$(realpath "$outdir")"/*
-final_reporting "$LOG_DIR"
+ls -lhd "$(realpath "$outdir")"/* 2>/dev/null ||
+    log_time "WARNING: No files found in the output dir $outdir"
+final_reporting

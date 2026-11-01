@@ -14,14 +14,14 @@
 DESCRIPTION="Create a local phylogenetic tree with Parsnp"
 SCRIPT_VERSION="2025-10-22"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 OSC_MODULE=miniconda3/24.1.2-py310
 # Need to this version of Parsnp - newer versions will complain about the small region being aligned
 PARSNP_CONTAINER_PREFIX="apptainer exec /fs/ess/PAS0471/containers/keep/parsnp_1.7.4--d3c1e3879a4f7186.sif"
 IQTREE_CONDA=/fs/ess/PAS0471/conda/iqtree_3.0.1
 BEDTOOLS_CONDA=/fs/ess/PAS0471/conda/bedtools_2.31.1
 TREE_CONDA=/fs/ess/PAS0471/jelmer/conda/r_tree
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 
 # Defaults
 color_column=pathovar               # Name of the metadata column to color tip labels by
@@ -70,7 +70,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -309,7 +312,7 @@ module purge && module load "$OSC_MODULE" && conda activate "$TREE_CONDA"
 
 # Plot the tree
 log_time "Plotting the tree in $final_tree..."
-runstats Rscript mcic-scripts/trees/ggtree.R -i "$final_tree" $root_opt $meta_opt
+runstats Rscript core-scripts/dev/examples/ggtree.R -i "$final_tree" $root_opt $meta_opt
 
 
 # ==============================================================================

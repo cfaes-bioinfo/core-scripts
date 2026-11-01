@@ -7,15 +7,18 @@
 #SBATCH --job-name=flye
 #SBATCH --output=slurm-flye-%j.out
 
+# Strict Bash settings
+set -euo pipefail
+
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run Flye to assemble a genome with long reads"
-SCRIPT_VERSION="2026-07-27"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=flye
 TOOL_NAME=Flye
 TOOL_DOCS=https://github.com/fenderglass/Flye/blob/flye/docs/USAGE.md
@@ -82,7 +85,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -128,14 +134,17 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
 # ==============================================================================
 # Initiate variables
-declare -a infiles
+declare -a infiles=()
 fofn=
 outfile=
 read_type=
@@ -145,19 +154,20 @@ threads=
 
 # Parse command-line args
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i | --infile )     shift && IFS=" " read -r -a infiles <<< "$1" ;;
-        --fofn )            shift && fofn=$1 ;;
-        -o | --assembly )   shift && outfile=$1 ;;
-        --genome_size )     shift && genome_size=$1 ;;
-        --read_type )       shift && read_type=$1 ;;
-        --iterations )      shift && iterations=$1 ;;
+        -i | --infile )     check_val "$1" "${2:-}"; shift; IFS=" " read -r -a infiles <<< "$1" ;;
+        --fofn )            check_val "$1" "${2:-}"; shift; fofn=$1 ;;
+        -o | --assembly )   check_val "$1" "${2:-}"; shift; outfile=$1 ;;
+        --genome_size )     check_val "$1" "${2:-}"; shift; genome_size=$1 ;;
+        --read_type )       check_val "$1" "${2:-}"; shift; read_type=$1 ;;
+        --iterations )      check_val "$1" "${2:-}"; shift; iterations=$1 ;;
         --resume )          resume=true && resume_opt="--resume" ;;
-        --more_opts )       shift && more_opts=$1 ;;
-        --env_type )        shift && env_type=$1 ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
         -h | --help )       script_help; exit 0 ;;
         -v | --version )    version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
@@ -168,12 +178,19 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$conda_path" "$container_path"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ ${#infiles[@]} = 0 && "$fofn" = "" ]] && die "No input file specified, do so with -i/--reads or --fofn" "$all_opts"
@@ -181,7 +198,15 @@ load_env "$conda_path" "$container_path"
 
 # Define outputs based on script parameters
 outdir=$(dirname "$outfile")
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
+
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
+
+LOG_DIR=$(realpath -m "$outdir")/logs && mkdir -p "$LOG_DIR"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
+
 # If a FOFN was provided, read file list into an array
 [[ "$fofn" != "" ]] && mapfile -t infiles <"$fofn"
 
@@ -212,6 +237,9 @@ set_threads "$IS_SLURM"
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
 log_time "Running $TOOL_NAME..."
 runstats $TOOL_BINARY \
     --$read_type "${infiles[@]}" \
@@ -228,4 +256,4 @@ cp -v "$outdir"/assembly.fasta "$outfile"
 
 log_time "Listing files in the output dir:"
 ls -lhd "$(realpath "$outdir")"/*
-final_reporting "$LOG_DIR"
+final_reporting

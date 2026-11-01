@@ -5,32 +5,35 @@
 #SBATCH --mem=160G
 #SBATCH --mail-type=FAIL
 #SBATCH --job-name=emu
-#SBATCH --output=slurm-emu-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run Emu to estimate taxon abundances directly from 16S ONT reads"
-SCRIPT_VERSION="2025-01-19"
+SCRIPT_VERSION="2026-11-01"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY="emu abundance"
 TOOL_NAME=Emu
 TOOL_DOCS=https://github.com/treangenlab/emu
 VERSION_COMMAND="emu --version"
 
-# Defaults - generics
-env_type=container                  # Use a 'conda' env or a Singularity 'container'
-container_url=oras://community.wave.seqera.io/library/emu:3.5.5--d530f68835d7c040
+# Defaults - generic
+env_type=container                  # 'conda' / 'container' / 'none'
+container_url=oras://community.wave.seqera.io/library/emu:3.6.2--abec21f393110180
 container_dir="$HOME/containers"
 container_path=
 conda_path=
 
 # Defaults - tool parameters
 data_type=map-ont                   # Same default as Emu, other options are 'map-pb' (for PacBio) and 'sr' (for short reads/Illumina)
-max_aln=25                          # Emu default is 25 but leads to v high RAM usage
+max_aln=25                          # Emu's default is 50, but that leads to very high RAM usage
 
 # ==============================================================================
 #                                   FUNCTIONS
@@ -43,36 +46,52 @@ script_help() {
 
 DESCRIPTION:
 $DESCRIPTION
-    
+
 USAGE / EXAMPLE COMMANDS:
   - Basic usage example:
-      sbatch $0 -i my.fastq.gz -o results/emu
-    
+      sbatch $0 -i my.fastq.gz -o results/emu --db /path/to/emu_db
+  - Pass extra options to $TOOL_NAME (note the quoting):
+      sbatch $0 -i my.fastq.gz -o results/emu --db /path/to/emu_db --more_opts \"--min-abundance 0.001\"
+
 REQUIRED OPTIONS:
   -i/--infile         <file>  Input FASTQ file
   -o/--outdir         <dir>   Output dir (will be created if needed)
   --db                <dir>   Path to Emu database directory
                               To download prebuilt Emu databases, see
                               <https://github.com/treangenlab/emu?tab=readme-ov-file#1-download-database>
-    
+
 OTHER KEY OPTIONS:
   --data_type         <str>   Sequence type, one of: 'map-ont' (ONT),
                               'map-pb' (PacBio), 'sr' (short reads/Illumina)   [default: $data_type]
   --max_aln           <int>   Max nr. of alignments for each read in minimap2  [default: $max_aln]
                               Lower numbers will reduce RAM usage
-  --more_opts         <str>   Quoted string with one or more additional
-                              options for $TOOL_NAME
-    
+  --more_opts         <str>   Quoted string with one or more additional options
+                              for $TOOL_NAME
+
+OUTPUT:
+  Per input file, Emu writes its abundance table(s) and read assignments to
+  the output dir, with file names based on the input file name.
+  Note that when you run this script for multiple input files with the same
+  output dir, the files in '<outdir>/logs' are overwritten by each run.
+
+  Alongside the tool's own output, '<outdir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
 UTILITY OPTIONS:
-  --env_type          <str>   Whether to use a Singularity/Apptainer container  [default: $env_type]
-                              ('container') or a Conda environment ('conda') 
-  --container_url     <str>   URL to download a container from                  [default (if any): $container_url]
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default (if any): $container_url]
   --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
   --container_path    <file>  Local container image file ('.sif') to use        [default (if any): $container_path]
   --conda_path        <dir>   Full path to a Conda environment to use           [default (if any): $conda_path]
   -h/--help                   Print this help message
   -v/--version                Print script and $TOOL_NAME versions
-    
+
 TOOL DOCUMENTATION:
   $TOOL_DOCS
 "
@@ -85,7 +104,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -131,8 +153,11 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
@@ -147,19 +172,20 @@ threads=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i | --infile )     shift && infile=$1 ;;
-        -o | --outdir )     shift && outdir=$1 ;;
-        --data_type )       shift && data_type=$1 ;;
-        --db )              shift && db=$1 ;;
-        --max_aln )         shift && max_aln=$1 ;;
-        --more_opts )       shift && more_opts=$1 ;;
-        --env_type )        shift && env_type=$1 ;;
-        --conda_path )      shift && conda_path=$1 ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 ;;
-        --container_path )  shift && container_path=$1 ;;
+        -i | --infile )     check_val "$1" "${2:-}"; shift; infile=$1 ;;
+        -o | --outdir )     check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        --db )              check_val "$1" "${2:-}"; shift; db=$1 ;;
+        --data_type )       check_val "$1" "${2:-}"; shift; data_type=$1 ;;
+        --max_aln )         check_val "$1" "${2:-}"; shift; max_aln=$1 ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
         -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
@@ -170,12 +196,19 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$infile" ]] && die "No input file specified, do so with -i/--infile" "$all_opts"
@@ -184,8 +217,17 @@ load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$containe
 [[ ! -f "$infile" ]] && die "Input file $infile does not exist"
 [[ ! -d "$db" ]] && die "Database directory $db does not exist"
 
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
+
 # Define outputs based on script parameters
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -197,6 +239,8 @@ echo "Working directory:                        $PWD"
 echo
 echo "Input file:                               $infile"
 echo "Output dir:                               $outdir"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
+echo "Sequence (data) type:                     $data_type"
 echo "Max. nr. of alignments per read:          $max_aln"
 echo "Database dir:                             $db"
 [[ -n $more_opts ]] && echo "Additional options for $TOOL_NAME:        $more_opts"
@@ -210,30 +254,30 @@ set_threads "$IS_SLURM"
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
+# Run the tool
 log_time "Running $TOOL_NAME..."
-runstats $TOOL_BINARY \
+eval runstats "$TOOL_BINARY" \
     --type "$data_type" \
-    --output-dir "$outdir" \
-    --db "$db" \
+    --output-dir "$(printf '%q' "$outdir")" \
+    --db "$(printf '%q' "$db")" \
     --keep-read-assignments \
     --keep-counts \
     --output-unclassified \
     --N "$max_aln" \
     --threads "$threads" \
     $more_opts \
-    "$infile"
+    "$(printf '%q' "$infile")"
 
-# TODO - Include min-abundance parameter?
-#? A second influential parameter within Emu is the minimum abundance threshold (–minabundance).
-#? Due to the nature of the EM algorithm, the estimated community composition often comprises a
-#? long tail of species with extremely low abundances. A default minimum abundance threshold parameter
-#? of 0.0001 has been set, such that relative abundance estimates below this value are deemed not present
-#? in the sample. If the input sequencing reads contains more than 100,000 reads,
-#? an additional composition estimate will be returned with a lower (more inclusive) minimum abundance
-#? threshold that is the equivalent of 10 reads. The user can then decide which profile to use based 
-#? on the needs of the study. In the situation where the input sample has under 1000 reads,
-#? only one composition estimate is returned with the minimum abundance threshold is set to the
-#? equivalent of 1 read.
+# TODO - Include a min-abundance option?
+#? Emu's minimum abundance threshold (--min-abundance, default 0.0001) is
+#? influential: relative abundances below it are deemed not present in the
+#? sample, which removes the long tail of extremely low-abundance species that
+#? the EM algorithm produces. With >100,000 input reads, an additional
+#? composition estimate is returned with a lower threshold (equivalent to 10
+#? reads); with <1000 reads, only one estimate is returned (threshold of 1 read).
 
 #? Other emu commands:
 #? emu build-db            Build a custom Emu database
@@ -243,7 +287,7 @@ runstats $TOOL_BINARY \
 # ==============================================================================
 #                               WRAP-UP
 # ==============================================================================
-#log_time "Listing files in the output dir:"
-#ls -lhd "$(realpath "$outdir")"/*
-#This failed when looping over multiple input files - need sample-specific listing, turning off for now
-final_reporting "$LOG_DIR"
+log_time "Listing files in the output dir:"
+ls -lhd "$(realpath "$outdir")"/* 2>/dev/null ||
+    log_time "WARNING: No files found in the output dir $outdir"
+final_reporting

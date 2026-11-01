@@ -6,7 +6,7 @@
 library(tidyverse)
 
 # Define input files
-func_script <- "mcic-scripts/rnaseq/rfuns/enrich_funs.R"
+func_script <- "core-scripts/rnaseq/rfuns/enrich_funs.R"
 GO_infile <- "results/refdata/GCF_016801865.2-RS_2022_12_gene_ontology.gaf"
 
 # Define output files

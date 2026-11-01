@@ -6,7 +6,7 @@ library(ggridges)
 library(ggupset)
 
 # Source script with functions
-source("mcic-scripts/rnaseq/rfuns/enrich_funs.R")
+source("core-scripts/rnaseq/rfuns/enrich_funs.R")
 
 # Input files
 GO_file <- "/fs/ess/PAS0471/jelmer/example_data/rnaseq/helico/GCF_030705265.1_GO-map.tsv"

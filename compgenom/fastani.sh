@@ -5,28 +5,31 @@
 #SBATCH --mem=32G
 #SBATCH --mail-type=FAIL
 #SBATCH --job-name=fastani
-#SBATCH --output=slurm-fastani-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run FastANI to compute Average Nucleotide Identity between sequences"
-SCRIPT_VERSION="2025-08-10"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=fastANI
 TOOL_NAME=FastANI
 TOOL_DOCS=https://github.com/ParBLiSS/FastANI
 VERSION_COMMAND="$TOOL_BINARY --version"
 
-# Defaults - generics
-env_type=conda                  # Use a 'conda' env or a Singularity 'container'
-conda_path=/fs/ess/PAS0471/conda/fastani-1.34
-container_url=
-container_dir="$HOME/containers"
-container_path=
+# Defaults - generic
+env_type=container          # 'conda' / 'container' / 'none'
+container_url=oras://community.wave.seqera.io/library/fastani:1.34--a4eaa80acd548220
+container_dir="$HOME/containers" # Where to download a container to (if needed)
+container_path=             # Full path to a pre-downloaded container image
+conda_path=                 # Full path to a Conda environment to use
 
 # ==============================================================================
 #                                   FUNCTIONS
@@ -39,30 +42,41 @@ script_help() {
 
 DESCRIPTION:
 $DESCRIPTION
-    
+
 USAGE / EXAMPLE COMMANDS:
   - Basic usage example:
       sbatch $0 --infile1 data/some.fasta --infile2 data/another.fasta -o results/fastani/fastani.out
-    
+  - Pass extra options to $TOOL_NAME (note the quoting):
+      sbatch $0 --infile1 a.fa --infile2 b.fa -o results/fastani/fastani.out --more_opts \"--fragLen 2000\"
+
 REQUIRED OPTIONS:
   --infile1           <file>  Input FASTA file path nr 1
   --infile2           <file>  Input FASTA file path nr 2
   -o/--outfile        <file>  Output file path (dir will be created if needed)
-    
+
 OTHER KEY OPTIONS:
   --more_opts         <str>   Quoted string with one or more additional options
                               for $TOOL_NAME
-    
+
+OUTPUT:
+  Alongside the tool's own output, '<outfile dir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
 UTILITY OPTIONS:
-  --env_type          <str>   Whether to use a Singularity/Apptainer container  [default: $env_type]
-                              ('container') or a Conda environment ('conda') 
-  --container_url     <str>   URL to download a container from                  [default (if any): $container_url]
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
   --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
-  --container_path    <file>  Local container image file ('.sif') to use        [default (if any): $container_path]
-  --conda_path        <dir>   Full path to a Conda environment to use           [default (if any): $conda_path]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
   -h/--help                   Print this help message
   -v/--version                Print script and $TOOL_NAME versions
-    
+
 TOOL DOCUMENTATION:
   $TOOL_DOCS
 "
@@ -75,7 +89,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -121,8 +138,11 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
@@ -131,23 +151,24 @@ source_function_script $IS_SLURM
 version_only=false  # When true, just print tool & script version info and exit
 infile1=
 infile2=
-outdir=
+outfile=
 more_opts=
 threads=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        --infile1 )         shift && infile1=$1 ;;
-        --infile2 )         shift && infile2=$1 ;;
-        -o | --outfile )    shift && outfile=$1 ;;
-        --more_opts )       shift && more_opts=$1 ;;
-        --env_type )        shift && env_type=$1 ;;
-        --conda_path )      shift && conda_path=$1 ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 ;;
-        --container_path )  shift && container_path=$1 ;;
+        --infile1 )         check_val "$1" "${2:-}"; shift; infile1=$1 ;;
+        --infile2 )         check_val "$1" "${2:-}"; shift; infile2=$1 ;;
+        -o | --outfile )    check_val "$1" "${2:-}"; shift; outfile=$1 ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
         -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
@@ -158,12 +179,19 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$infile1" ]] && die "No input file 1 specified, do so with --infile1" "$all_opts"
@@ -173,9 +201,18 @@ load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$containe
 [[ ! -f "$infile2" ]] && die "Input file 2 $infile2 does not exist"
 
 # Define outputs based on script parameters
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
 outdir=$(dirname "$outfile")
-LOG_DIR="$outdir"/logs
+LOG_DIR=$(realpath -m "$outdir")/logs
 mkdir -p "$LOG_DIR"
+
+# Warn if the output file already exists
+# (the output dir may hold results for other pairs, so it is not checked)
+[[ -e "$outfile" ]] && log_time "WARNING: output file $outfile already exists and will be overwritten"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -188,6 +225,7 @@ echo
 echo "Input file 1:                             $infile1"
 echo "Input file 2:                             $infile2"
 echo "Output file:                              $outfile"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 [[ -n $more_opts ]] && echo "Additional options for $TOOL_NAME:        $more_opts"
 log_time "Listing the input file(s):"
 ls -lh "$infile1" "$infile2"
@@ -197,8 +235,12 @@ set_threads "$IS_SLURM"
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
+# Run the tool
 log_time "Running $TOOL_NAME..."
-runstats $TOOL_BINARY \
+eval runstats "$TOOL_BINARY" \
     --query "$infile1" \
     --ref "$infile2" \
     --output "$outfile" \
@@ -213,4 +255,4 @@ runstats $TOOL_BINARY \
 # ==============================================================================
 log_time "Listing the output file:"
 ls -lh "$outfile"
-final_reporting "$LOG_DIR"
+final_reporting

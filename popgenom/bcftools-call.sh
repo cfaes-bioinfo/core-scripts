@@ -5,29 +5,31 @@
 #SBATCH --mem=60G
 #SBATCH --mail-type=FAIL
 #SBATCH --job-name=bcftools-call
-#SBATCH --output=slurm-bcftools-call-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run 'bcftools mpileup' and 'bcftools call' to call variants using BAM files and a reference FASTA"
-SCRIPT_VERSION="2026-03-21"
+SCRIPT_VERSION="2026-11-01"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
-TOOL_BINARY=        # Leave empty so it will just be replaced by the container call
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
+TOOL_BINARY=bcftools
 TOOL_NAME=BCFtools
 TOOL_DOCS="https://samtools.github.io/bcftools/bcftools.html; https://samtools.github.io/bcftools/howtos/variant-calling.html"
-VERSION_COMMAND="bcftools --version"
+VERSION_COMMAND="$TOOL_BINARY --version"
 
-# Defaults - generics
-env_type=container                  # Use a 'conda' env or a Singularity 'container'
+# Defaults - generic
+env_type=container          # 'conda' / 'container' / 'none'
+container_url=oras://community.wave.seqera.io/library/bcftools:1.25--6d8635d7f1b247d3
+container_dir="$HOME/containers" # Where to download a container to (if needed)
+container_path=             # Full path to a pre-downloaded container image
 conda_path=
-# Container has samtools v1.21 and bcftools v1.23
-container_url=oras://community.wave.seqera.io/library/bcftools_samtools:7fe67bba6ab148dd
-container_dir="$HOME/containers"
-container_path=
 
 # Constants - tool parameters
 VARCALL_METHOD="--multiallelic-caller"
@@ -47,16 +49,19 @@ script_help() {
 
 DESCRIPTION:
 $DESCRIPTION
-    
+
 USAGE / EXAMPLE COMMANDS:
   - Basic usage example:
-      sbatch $0 --fasta data/assembly.fa --bam_dir results/bwa -o results/mpileup.vcf
-    
+      sbatch $0 --ref_fasta data/assembly.fa --bam_dir results/bwa -o results/mpileup/variants.vcf.gz
+  - Pass extra options to mpileup and call (note the quoting):
+      sbatch $0 --ref_fasta data/assembly.fa --bam_dir results/bwa -o results/mpileup/variants.vcf.gz \\
+        --opts_mpileup \"--min-MQ 20\" --opts_call \"--ploidy 1\"
+
 REQUIRED OPTIONS:
   --ref_fasta         <file>  Input reference FASTA file
-  --bam_dir           <dir>   Directory with input BAM files
+  --bam_dir           <dir>   Directory with input BAM files ('*.bam')
   -o/--vcf            <file>  Output gzipped VCF file (extension 'vcf.gz')
-    
+
 OTHER KEY OPTIONS:
   --allsites                  Output ALL sites in the VCF, not just variants
   --maxdepth          <int>   Max depth for mpileup                             [default: $maxdepth]
@@ -65,17 +70,27 @@ OTHER KEY OPTIONS:
                                 that have been merged across samples.
   --opts_mpileup      <str>   Quoted string with additional argument(s) for bcftools mpileup
   --opts_call         <str>   Quoted string with additional argument(s) for bcftools call
-    
+
+OUTPUT:
+  Alongside the VCF file, '<vcf dir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    bam_list.txt    - The list of input BAM files
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
 UTILITY OPTIONS:
-  --env_type          <str>   Whether to use a Singularity/Apptainer container  [default: $env_type]
-                              ('container') or a Conda environment ('conda') 
-  --container_url     <str>   URL to download a container from                  [default (if any): $container_url]
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
   --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
-  --container_path    <file>  Local container image file ('.sif') to use        [default (if any): $container_path]
-  --conda_path        <dir>   Full path to a Conda environment to use           [default (if any): $conda_path]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
   -h/--help                   Print this help message
   -v/--version                Print script and $TOOL_NAME versions
-    
+
 TOOL DOCUMENTATION:
   $TOOL_DOCS
 "
@@ -88,7 +103,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -134,8 +152,13 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
+
+
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
@@ -151,20 +174,21 @@ threads=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        --ref_fasta )       shift && fasta=$1 ;;
-        --bam_dir )         shift && bam_dir=$1 ;;
-        -o | --vcf )        shift && vcf=$1 ;;
-        --maxdepth )        shift && maxdepth=$1 ;;
+        --ref_fasta )       check_val "$1" "${2:-}"; shift; fasta=$1 ;;
+        --bam_dir )         check_val "$1" "${2:-}"; shift; bam_dir=$1 ;;
+        -o | --vcf )        check_val "$1" "${2:-}"; shift; vcf=$1 ;;
+        --maxdepth )        check_val "$1" "${2:-}"; shift; maxdepth=$1 ;;
         --allsites )        allsites=true ;;
-        --opts_mpileup )    shift && opts_mpileup=$1 ;;
-        --opts_call )       shift && opts_call=$1 ;;
-        --env_type )        shift && env_type=$1 ;;
-        --conda_path )      shift && conda_path=$1 ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 ;;
-        --container_path )  shift && container_path=$1 ;;
+        --opts_mpileup )    check_val "$1" "${2:-}" lax; shift; opts_mpileup=$1 ;;
+        --opts_call )       check_val "$1" "${2:-}" lax; shift; opts_call=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
         -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
@@ -175,12 +199,19 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$fasta" ]] && die "No input reference genome FASTA file specified, do so with --ref_fasta" "$all_opts"
@@ -191,8 +222,24 @@ load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$containe
 
 # Define outputs based on script parameters
 outdir=$(dirname "$vcf")
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
+
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
+
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR"
 if [[ "$allsites" == true ]]; then allsites_opt=; else allsites_opt="-v"; fi
+
+# Make a list of the BAM files (a list file avoids command-line length limits)
+bam_list="$LOG_DIR"/bam_list.txt
+find "$bam_dir" -maxdepth 1 -name '*.bam' | sort > "$bam_list"
+n_bam=$(wc -l < "$bam_list")
+[[ "$n_bam" -eq 0 ]] && die "No BAM files ('*.bam') found in $bam_dir" "$all_opts"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -204,28 +251,37 @@ echo "Working directory:                        $PWD"
 echo
 echo "Input reference genome FASTA file:        $fasta"
 echo "BAM directory:                            $bam_dir"
-echo "Number of BAM files:                      $(ls "$bam_dir"/*bam | wc -l)"
+echo "Number of BAM files:                      $n_bam"
 echo "Output all sites in the VCF:              $allsites"
 echo "Max depth for mpileup:                    $maxdepth"
 echo "Output VCF file:                          $vcf"
-[[ -n $opts_mpileup ]] && echo "Additional options for mpileup:          $opts_mpileup"
-[[ -n $opts_call ]] && echo "Additional options for call:             $opts_call"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
+[[ -n $opts_mpileup ]] && echo "Additional options for mpileup:           $opts_mpileup"
+[[ -n $opts_call ]] && echo "Additional options for call:              $opts_call"
 log_time "Listing the input file(s):"
-ls -lh "$fasta" "$bam_dir"/*bam
-[[ "$IS_SLURM" == true ]] && slurm_resources
+ls -lh "$fasta"
+xargs ls -lh < "$bam_list"
 set_threads "$IS_SLURM"
+[[ "$IS_SLURM" == true ]] && slurm_resources
 
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
+# Run the tool
+# NOTE: '--output-type u/z' => uncompressed BCF / compressed VCF
+#       --multiallelic-caller: the default calling method (vs. the old consensus caller)
 log_time "Running $TOOL_NAME..."
-runstats $TOOL_BINARY bcftools mpileup \
+eval runstats "$TOOL_BINARY" mpileup \
     --max-depth "$maxdepth" \
     --fasta-ref "$fasta" \
+    --bam-list "$bam_list" \
     --output-type u \
-    $opts_mpileup \
-    "$bam_dir"/*bam |
-    runstats $TOOL_BINARY bcftools call \
+    --threads "$threads" \
+    $opts_mpileup |
+    eval runstats "$TOOL_BINARY" call \
         "$VARCALL_METHOD" \
         --output "$vcf" \
         --output-type z \
@@ -234,12 +290,9 @@ runstats $TOOL_BINARY bcftools mpileup \
         $opts_call \
         $allsites_opt
 
-#? '--output-type u/z' => uncompressed BCF / compressed VCF
-#? -m: default calling methods (vs -c, old consensus calling method)
-
 # ==============================================================================
 #                               WRAP-UP
 # ==============================================================================
 log_time "Listing the output VCF file:"
-ls -lh "$vcf"
-final_reporting "$LOG_DIR"
+ls -lh "$vcf"*
+final_reporting

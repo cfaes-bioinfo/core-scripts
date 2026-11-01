@@ -15,10 +15,10 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run InterProScan to functionally annotate a genome (proteome)"
-SCRIPT_VERSION="2026-10-18"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=interproscan.sh
 TOOL_NAME=InterProScan
 TOOL_DOCS=https://interproscan-docs.readthedocs.io
@@ -94,7 +94,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -135,13 +138,6 @@ check_functions_loaded() {
     if ! declare -F log_time check_val die load_env >/dev/null; then
         echo "ERROR: Sourced $function_script_name but its functions are missing" >&2
         echo "       (an outdated or truncated copy may be in the way - try deleting it)" >&2
-        exit 1
-    fi
-
-    # Make sure the functions were really loaded
-    if ! declare -F log_time check_val >/dev/null; then
-        echo "ERROR: Sourced $function_script_name but its functions are missing" >&2
-        echo "       (an outdated copy may be cached - try deleting it)" >&2
         exit 1
     fi
 }

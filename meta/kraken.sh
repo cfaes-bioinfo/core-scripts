@@ -5,28 +5,31 @@
 #SBATCH --mem=100G
 #SBATCH --mail-type=FAIL
 #SBATCH --job-name=kraken
-#SBATCH --output=slurm-kraken-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run Kraken2 to assign taxonomy to sequences in a FASTA/FASTQ/pair of FASTQ file(s)"
-SCRIPT_VERSION="2026-07-27"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=kraken2
 TOOL_NAME=Kraken2
 TOOL_DOCS=https://github.com/DerrickWood/kraken2
 VERSION_COMMAND="$TOOL_BINARY --version"
 
-# Defaults - generics
-env_type=conda                  # Use a 'conda' env or a Singularity 'container'
-conda_path=/fs/ess/PAS0471/conda/kraken_2.1.6 # Also includes Krakentools
-container_url=
-container_dir="$HOME/containers"
-container_path=
+# Defaults - generic
+env_type=container          # 'conda' / 'container' / 'none'
+container_url=oras://community.wave.seqera.io/library/kraken2:2.17.2--30af40137eed4f5f
+container_dir="$HOME/containers" # Where to download a container to (if needed)
+container_path=             # Full path to a pre-downloaded container image
+conda_path=/fs/ess/PAS0471/conda/kraken_2.1.6
 
 # Defaults - tool parameters
 min_conf=0.15                       # Following https://www.microbiologyresearch.org/content/journal/mgen/10.1099/mgen.0.000949
@@ -47,44 +50,66 @@ script_help() {
 
 DESCRIPTION:
 $DESCRIPTION
-    
+
 USAGE / EXAMPLE COMMANDS:
   - Basic usage example:
-      sbatch $0 -i data/S1_R1.fastq.gz -o results/kraken --db /fs/ess/PAS0471/jelmer/refdata/kraken/std
-    
+      sbatch $0 -i data/S1_R1.fastq.gz -o results/kraken --db /fs/ess/PAS0471/refdata/kraken/2025-07/standard
+  - Also write the classified reads to FASTQ files:
+      sbatch $0 -i data/S1_R1.fastq.gz -o results/kraken --db /fs/ess/PAS0471/refdata/kraken/2025-07/standard --classified-out
+
 REQUIRED OPTIONS:
-  -i/--infile        <file>  Input sequence file (FASTA, single-end FASTQ, or R1 from paired-end FASTQ)
-                                - If an R1 paired-end FASTQ file is provided, the name of the R2 file will be inferred
-                                - FASTA files should be unzipped; FASTQ files should be gzipped
-  -o/--outdir        <dir>   Output dir (will be created if needed)
-  --db               <dir>   Directory with an existing Kraken database
-                               - A few databases are available at: /fs/ess/PAS0471/jelmer/refdata/kraken
-                               - Kraken databases can be downloaded from: https://benlangmead.github.io/aws-indexes/k2
-                               - Finally, you can use 'mcic-scripts/meta/kraken-build.sh' to create a database
-    
+  -i/--infile         <file>  Input sequence file (FASTA, single-end FASTQ, or
+                              R1 from paired-end FASTQ)
+                                - If an R1 paired-end FASTQ file is provided,
+                                  the name of the R2 file will be inferred
+                                - FASTA files should be unzipped; FASTQ files
+                                  should be gzipped
+  -o/--outdir         <dir>   Output dir (will be created if needed)
+  --db                <dir>   Directory with an existing Kraken database
+                                - A few databases are available at:
+                                  /fs/ess/PAS0471/refdata/kraken
+                                - Kraken databases can be downloaded from:
+                                  https://benlangmead.github.io/aws-indexes/k2
+                                  (see 'core-scripts/meta/kraken-download.sh')
+                                - Or use 'core-scripts/meta/kraken-build.sh'
+                                  to create a database
+
 OTHER KEY OPTIONS:
-  --confidence       <num>   Confidence required for assignment: number between 0 and 1            [default: $min_conf]
-  --min-hit-groups   <int>   Minimum nr of hit groups required an assignment                       [default: $min_hitgroups]
-  --memory-mapping           Don't load the full database into RAM memory                          [default: load into memory]
-                               - Considerably slower, but useful/needed with very large databases
-  --classified-out           Write 'classified' sequences to file in '<outdir>/classified' dir     [default: don't write]
-                               NOTE: only implemented for PE FASTQ files
-  --unclassified-out         Write 'unclassified' sequences to file in '<outdir>/unclassified' dir [default: don't write]
-                                NOTE: only implemented for PE FASTQ files
-  --single-end               FASTQ files are single-end                                            [default: paired-end]
-  --more_opts         <str>  Quoted string with one or more additional options
-                             for $TOOL_NAME
-    
+  --confidence        <num>   Confidence required for assignment:               [default: $min_conf]
+                              number between 0 and 1
+  --min-hit-groups    <int>   Min. nr of hit groups required for an assignment  [default: $min_hitgroups]
+  --memory-mapping            Don't load the full database into RAM memory      [default: load into memory]
+                                - Considerably slower, but useful/needed with
+                                  very large databases
+  --classified-out            Write 'classified' sequences to file in           [default: don't write]
+                              '<outdir>/classified'
+                              (zipping/renaming only implemented for PE FASTQ)
+  --unclassified-out          Write 'unclassified' sequences to file in         [default: don't write]
+                              '<outdir>/unclassified'
+                              (zipping/renaming only implemented for PE FASTQ)
+  --single-end                FASTQ files are single-end                        [default: paired-end]
+  --more_opts         <str>   Quoted string with one or more additional options
+                              for $TOOL_NAME
+
+OUTPUT:
+  Alongside the tool's own output, '<outdir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
 UTILITY OPTIONS:
-  --env_type          <str>   Whether to use a Singularity/Apptainer container  [default: $env_type]
-                              ('container') or a Conda environment ('conda') 
-  --container_url     <str>   URL to download a container from                  [default (if any): $container_url]
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
   --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
-  --container_path    <file>  Local container image file ('.sif') to use        [default (if any): $container_path]
-  --conda_path        <dir>   Full path to a Conda environment to use           [default (if any): $conda_path]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
   -h/--help                   Print this help message
   -v/--version                Print script and $TOOL_NAME versions
-    
+
 TOOL DOCUMENTATION:
   $TOOL_DOCS
 "
@@ -97,7 +122,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -143,8 +171,11 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
@@ -165,23 +196,24 @@ threads=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i | --infile )     shift && infile=$1 ;;
-        -o | --outdir )     shift && outdir=$1 ;;
-        --db | --db-dir )   shift && db=$1 ;;
-        --confidence )      shift && min_conf=$1 ;;
-        --min-hit-groups )  shift && min_hitgroups=$1 ;;
+        -i | --infile )     check_val "$1" "${2:-}"; shift; infile=$1 ;;
+        -o | --outdir )     check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        --db | --db-dir )   check_val "$1" "${2:-}"; shift; db=$1 ;;
+        --confidence )      check_val "$1" "${2:-}"; shift; min_conf=$1 ;;
+        --min-hit-groups )  check_val "$1" "${2:-}"; shift; min_hitgroups=$1 ;;
         --single-end )      single_end=true ;;
         --classified-out )  write_classif=true ;;
-        --unclassified-out ) write_unclassif=true ;;   
+        --unclassified-out ) write_unclassif=true ;;
         --memory-mapping )  use_ram=false ;;
-        --more_opts )       shift && more_opts=$1 ;;
-        --env_type )        shift && env_type=$1 ;;
-        --conda_path )      shift && conda_path=$1 ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 ;;
-        --container_path )  shift && container_path=$1 ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
         -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
@@ -192,37 +224,52 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$infile" ]] && die "No input file specified, do so with -i/--infile" "$all_opts"
 [[ -z "$outdir" ]] && die "No output dir specified, do so with -o/--outdir" "$all_opts"
-[[ -z "$db" ]] && die "No Kraken database dir specified, do so with -d/--db" "$all_opts"
+[[ -z "$db" ]] && die "No Kraken database dir specified, do so with --db" "$all_opts"
 [[ ! -f "$infile" ]] && die "Input file $infile does not exist"
 [[ ! -d "$db" ]] && die "Kraken database dir $db does not exist"
 
-# Other prep based on script parameters
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
+# Define outputs based on script parameters
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
+
+# Build tool options
 [[ "$use_ram" == false ]] && mem_opt="--memory-mapping "
 [[ -n "$min_conf" ]] && conf_opt="--confidence $min_conf "
 [[ -n "$min_hitgroups" ]] && hitgroup_opt="--minimum-hit-groups $min_hitgroups "
 
-# Make sure input file argument is correct based on file type 
+# Make sure input file argument is correct based on file type
 if [[ "$infile" =~ \.fa?s?t?q.gz$ ]]; then
     R1_in="$infile"
     R1_basename=$(basename "$R1_in" | sed -E 's/\.fa?s?t?q\.gz//')
     R1_suffix=$(echo "$R1_basename" | sed -E 's/.*(_R?[12]).*/\1/')
-    
+
     if [[ "$single_end" == false ]]; then
         file_type=pe
         R2_suffix=${R1_suffix/1/2}
         R2_in=$(echo "$R1_in" | sed -E "s/${R1_suffix}([._])/${R2_suffix}\1/")
-        
+
         sample_id=${R1_basename/"$R1_suffix"/}
         infile_opt="--gzip-compressed --paired $R1_in $R2_in"
 
@@ -246,7 +293,7 @@ if [[ "$infile" =~ \.fa?s?t?q.gz$ ]]; then
         if [[ "$write_unclassif" == true ]]; then
             unclassif_opt="--unclassified-out $outdir/unclassified/$sample_id.fastq "
         fi
-    
+
     fi
 elif [[ "$infile" =~ \.fn?a?s?t?a$ ]]; then
     file_type=fasta
@@ -274,8 +321,12 @@ outfile_report="$outdir"/"$sample_id".report.txt
 log_time "Starting script $SCRIPT_NAME, version $SCRIPT_VERSION"
 echo "=========================================================================="
 echo "All options passed to this script:        $all_opts"
-echo "Output dir:                               $outdir"
+echo "Working directory:                        $PWD"
+echo
 echo "Input file type:                          $file_type"
+echo "Sample ID (inferred):                     $sample_id"
+echo "Output dir:                               $outdir"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 echo "Kraken database dir:                      $db"
 echo "Write classified reads?                   $write_classif"
 echo "Write unclassified reads?                 $write_unclassif"
@@ -294,10 +345,12 @@ set_threads "$IS_SLURM"
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
 # Create output dirs
 [[ "$write_classif" = true ]] && mkdir -p "$outdir"/classified
 [[ "$write_unclassif" = true ]] && mkdir -p "$outdir"/unclassified
-mkdir -p "$outdir"/logs
 
 # Run Kraken
 log_time "Running $TOOL_NAME..."
@@ -311,7 +364,7 @@ runstats $TOOL_BINARY \
 # Rename and zip FASTQ files - only implemented for PE FASTQ
 if  [[ "$file_type" = "pe" ]]; then
     if [[ "$write_classif" = true ]]; then
-        echo -e "\n# Zipping FASTQ files with classified reads..."
+        log_time "Zipping FASTQ files with classified reads..."
         mv "$outdir"/classified/"$sample_id"_1.fastq "$outdir"/classified/"$sample_id"_R1.fastq
         gzip -f "$outdir"/classified/"$sample_id"_R1.fastq
 
@@ -319,7 +372,7 @@ if  [[ "$file_type" = "pe" ]]; then
         gzip -f "$outdir"/classified/"$sample_id"_R2.fastq
     fi
     if [[ "$write_unclassif" = true ]]; then
-        echo -e "\n# Zipping FASTQ files with unclassified reads..."
+        log_time "Zipping FASTQ files with unclassified reads..."
         mv "$outdir"/unclassified/"$sample_id"_1.fastq "$outdir"/unclassified/"$sample_id"_R1.fastq
         gzip -f "$outdir"/unclassified/"$sample_id"_R1.fastq
 
@@ -333,4 +386,4 @@ fi
 # ==============================================================================
 log_time "Listing the Kraken output reports:"
 ls -lh "$outfile_main" "$outfile_report"
-final_reporting "$LOG_DIR"
+final_reporting

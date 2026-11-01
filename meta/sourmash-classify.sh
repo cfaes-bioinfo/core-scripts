@@ -5,28 +5,31 @@
 #SBATCH --mem=20G
 #SBATCH --mail-type=FAIL
 #SBATCH --job-name=sourmash_classify
-#SBATCH --output=slurm-sourmash_classify-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Taxonomically classify the sequence contained in a FASTA file using 'sourmash tax'"
-SCRIPT_VERSION="2025-09-28"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=sourmash
 TOOL_NAME=Sourmash
 TOOL_DOCS=https://sourmash.readthedocs.io/
 VERSION_COMMAND="$TOOL_BINARY --version"
 
-# Defaults - generics
-env_type=conda                  # Use a 'conda' env or a Singularity 'container'
+# Defaults - generic
+env_type=container          # 'conda' / 'container' / 'none'
+container_url=oras://community.wave.seqera.io/library/sourmash:4.9.4--5e59162a43a0c315
+container_dir="$HOME/containers" # Where to download a container to (if needed)
+container_path=             # Full path to a pre-downloaded container image
 conda_path=/fs/ess/PAS0471/conda/sourmash_4.9.4
-container_url=
-container_dir="$HOME/containers"
-container_path=
 
 # Constants - tool parameters etc
 GTDB_DB=rs220
@@ -54,17 +57,19 @@ script_help() {
 
 DESCRIPTION:
 $DESCRIPTION
-    
+
 USAGE / EXAMPLE COMMANDS:
   - Basic usage example:
       sbatch $0 -i results/spades/my_asm.fna -o results/sourmash
-    
+  - Use a different kmer size:
+      sbatch $0 -i results/spades/my_asm.fna -o results/sourmash --kmer 51
+
 REQUIRED OPTIONS:
   -i/--infile         <file>  Input FASTA file
                               This is typically be a (meta)genome assembly and
                               can contain multiple contigs/entries.
   -o/--outdir         <dir>   Output dir (will be created if needed)
-    
+
 OTHER KEY OPTIONS:
   --kmer              <int>   Kmer size: 21, 31, or 51                          [default: $kmer]
   --threshold_bp      <int>   Min. contig size (smaller contigs are excluded)   [default: $threshold_bp]
@@ -74,17 +79,26 @@ OTHER KEY OPTIONS:
                               For DB info, see:
                               https://sourmash.readthedocs.io/en/latest/databases.html
   --db_dir            <dir>   Directory to download GTDB database to            [default: $db_dir]
-    
+
+OUTPUT:
+  Alongside the tool's own output, '<outdir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
 UTILITY OPTIONS:
-  --env_type          <str>   Whether to use a Singularity/Apptainer container  [default: $env_type]
-                              ('container') or a Conda environment ('conda') 
-  --container_url     <str>   URL to download a container from                  [default (if any): $container_url]
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
   --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
-  --container_path    <file>  Local container image file ('.sif') to use        [default (if any): $container_path]
-  --conda_path        <dir>   Full path to a Conda environment to use           [default (if any): $conda_path]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
   -h/--help                   Print this help message
   -v/--version                Print script and $TOOL_NAME versions
-    
+
 TOOL DOCUMENTATION:
   $TOOL_DOCS
 "
@@ -97,7 +111,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -143,8 +160,11 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
@@ -157,16 +177,20 @@ db=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i | --infile )     shift && infile=$1 ;;
-        -o | --outdir )     shift && outdir=$1 ;;
-        --kmer )            shift && kmer=$1 ;;
-        --env_type )        shift && env_type=$1 ;;
-        --conda_path )      shift && conda_path=$1 ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 ;;
-        --container_path )  shift && container_path=$1 ;;
+        -i | --infile )     check_val "$1" "${2:-}"; shift; infile=$1 ;;
+        -o | --outdir )     check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        --kmer )            check_val "$1" "${2:-}"; shift; kmer=$1 ;;
+        --threshold_bp )    check_val "$1" "${2:-}"; shift; threshold_bp=$1 ;;
+        --db )              check_val "$1" "${2:-}"; shift; db=$1 ;;
+        --db_dir )          check_val "$1" "${2:-}"; shift; db_dir=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
         -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
@@ -177,28 +201,40 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$infile" ]] && die "No input file specified, do so with -i/--infile" "$all_opts"
 [[ -z "$outdir" ]] && die "No output dir specified, do so with -o/--outdir" "$all_opts"
 [[ ! -f "$infile" ]] && die "Input file $infile does not exist"
+[[ ! "$kmer" =~ ^(21|31|51)$ ]] && die "Kmer size should be 21, 31, or 51, but is $kmer"
+[[ -n "$db" && ! -f "$db" ]] && die "Database file $db does not exist"
 
-# Define output files
+# Define outputs based on script parameters
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR" "$db_dir"
 sigfile="$outdir"/$(basename "$infile").sig # Sourmash signature file
 file_id=$(basename "$infile" | sed -E 's/\.fn?as?t?a?//')
 gather_csv="$outdir"/"$file_id"_gather.csv
 [[ -z "$db" ]] && db="$db_dir"/"$DB_FILENAME_PREFIX""$kmer".zip
 tax_csv="$db_dir"/"$TAX_CSV_FILENAME"
 
-# Make output dirs
-LOG_DIR="$outdir"/logs
-mkdir -p "$LOG_DIR" "$db_dir"
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -211,32 +247,37 @@ echo
 echo "Input file:                               $infile"
 echo "File ID:                                  $file_id"
 echo "Output dir:                               $outdir"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 echo "Kmer size:                                $kmer"
+echo "Min. contig size (threshold_bp):          $threshold_bp"
 echo "Taxonomic database file:                  $db"
+echo "Taxonomy CSV file:                        $tax_csv"
 log_time "Listing the input file(s):"
 ls -lh "$infile"
+set_threads "$IS_SLURM"
 [[ "$IS_SLURM" == true ]] && slurm_resources
 
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
 # Download the taxonomic database
-if [[ -n "$db_dir" ]]; then
-    if [[ ! -f "$db" ]]; then
-        log_time "Downloading database for k=$kmer (see https://sourmash.readthedocs.io/en/latest/databases.html)"
-        [[ "$kmer" = 21 ]] && runstats curl --insecure -JLsS -o "$db" "$K21_DB_URL"
-        [[ "$kmer" = 31 ]] && runstats curl --insecure -JLsS -o "$db" "$K31_DB_URL"
-        [[ "$kmer" = 51 ]] && runstats curl --insecure -JLsS -o "$db" "$K51_DB_URL"
-        [[ ! -f "$db" ]] && die "Downloaded DB file does not exist/have expected name $db"
-    else
-        log_time "Database file $db already exists, not downloading"
-    fi
-    if [[ ! -f "$tax_csv" ]]; then
-        log_time "Downloading taxonomy CSV file to $tax_csv..."
-        runstats curl --insecure -JLsS -o "$tax_csv" "$TAX_CSV_URL" 
-    else
-        log_time "Taxonomy CSV file $tax_csv already exists, not downloading"
-    fi
+if [[ ! -f "$db" ]]; then
+    log_time "Downloading database for k=$kmer (see https://sourmash.readthedocs.io/en/latest/databases.html)"
+    [[ "$kmer" = 21 ]] && runstats curl --insecure -JLsS -o "$db" "$K21_DB_URL"
+    [[ "$kmer" = 31 ]] && runstats curl --insecure -JLsS -o "$db" "$K31_DB_URL"
+    [[ "$kmer" = 51 ]] && runstats curl --insecure -JLsS -o "$db" "$K51_DB_URL"
+    [[ ! -f "$db" ]] && die "Downloaded DB file does not exist/have expected name $db"
+else
+    log_time "Database file $db already exists, not downloading"
+fi
+if [[ ! -f "$tax_csv" ]]; then
+    log_time "Downloading taxonomy CSV file to $tax_csv..."
+    runstats curl --insecure -JLsS -o "$tax_csv" "$TAX_CSV_URL"
+else
+    log_time "Taxonomy CSV file $tax_csv already exists, not downloading"
 fi
 
 # Create a signature for the FASTA file
@@ -282,5 +323,6 @@ runstats $TOOL_BINARY tax metagenome \
 #                               WRAP-UP
 # ==============================================================================
 log_time "Listing files in the output dir:"
-ls -lhd "$(realpath "$outdir")"/*
-final_reporting "$LOG_DIR"
+ls -lhd "$(realpath "$outdir")"/* 2>/dev/null ||
+    log_time "WARNING: No files found in the output dir $outdir"
+final_reporting

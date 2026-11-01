@@ -13,7 +13,7 @@ OSC_MODULE=miniconda3/24.1.2-py310
 [[ -z "${SCRIPT_VERSION:-}" ]] && SCRIPT_VERSION=script-version
 [[ -z "${SCRIPT_AUTHOR:-}" ]] && SCRIPT_AUTHOR=script-author
 [[ -z "${TOOL_NAME:-}" ]] && TOOL_NAME=tool-name
-[[ -z "${REPO_URL:-}" ]] && REPO_URL=https://github.com/mcic-osu/mcic-scripts
+[[ -z "${REPO_URL:-}" ]] && REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 [[ -z "${VERSION_COMMAND:-}" ]] && VERSION_COMMAND=
 
 # Variables that can/should be loaded in the script calling these functions

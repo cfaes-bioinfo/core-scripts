@@ -3,31 +3,33 @@
 #SBATCH --time=3:00:00
 #SBATCH --cpus-per-task=10
 #SBATCH --mem=40G
+#SBATCH --mail-type=FAIL
 #SBATCH --job-name=fqsub
-#SBATCH --output=slurm-fqsub-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
-DESCRIPTION="Script to subsample FASTQ files using seqtk"
-SCRIPT_VERSION="2024-06-02"
+DESCRIPTION="Subsample FASTQ files using seqtk"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY="seqtk sample"
 TOOL_NAME=seqtk
 TOOL_DOCS=https://github.com/lh3/seqtk
 VERSION_COMMAND="seqtk 2>&1 | sed -n '3p'"
 
-# Defaults - generics
-env_type=conda                           # Use a 'conda' env or a Singularity 'container'
-conda_path=/fs/ess/PAS0471/jelmer/conda/seqtk
-container_path=
-container_url=
-dl_container=false
-container_dir="$HOME/containers"
-strict_bash=true
+# Defaults - generic
+env_type=container          # 'conda' / 'container' / 'none'
+container_url=oras://community.wave.seqera.io/library/seqtk:1.5--b412ffc6c41672e0
+container_dir="$HOME/containers" # Where to download a container to (if needed)
+container_path=             # Full path to a pre-downloaded container image
+conda_path=
 
 # Defaults - tool parameters
 rand=$RANDOM
@@ -38,41 +40,57 @@ single_end=false
 #                                   FUNCTIONS
 # ==============================================================================
 script_help() {
-    echo "                          $0"
-    echo "      (v. $SCRIPT_VERSION by $SCRIPT_AUTHOR, $REPO_URL)"
-    echo "        =============================================================="
-    echo "DESCRIPTION:"
-    echo "  $DESCRIPTION"
-    echo
-    echo "USAGE / EXAMPLE COMMANDS:"
-    echo "  - Basic usage:"
-    echo "      sbatch $0 -i data/fastq/sampleA_R1.fastq.gz -o data/fastq_subset"
-    echo
-    echo "REQUIRED OPTIONS:"
-    echo "  -i/--R1             <file>  Input R1 FASTQ file (R2 file name will be inferred by the script)"
-    echo "  -o/--outdir         <dir>   Output dir (will be created if needed)"
-    echo
-    echo "OTHER KEY OPTIONS:"
-    echo "  -n/--n_reads        <int>   Number of reads to select               [default: 100,000]"
-    echo "  -p/--prop_reads     <num>   Proportion of reads to select, e.g. '0.1' [default: off]"
-    echo "  --single_end                Sequences are single-end                [default: paired-end]"
-    echo "  --opts              <str>   Quoted string with additional options for $TOOL_NAME"
-    echo
-    echo "UTILITY OPTIONS:"
-    echo "  --env_type               <str>   Use a Singularity container ('container') or a Conda env ('conda') [default: $env_type]"
-    echo "                                (NOTE: If no default '--container_url' is listed below,"
-    echo "                                 you'll have to provide one in order to run the script with a container.)"
-    echo "  --conda_env         <dir>   Full path to a Conda environment to use [default: $conda_path]"
-    echo "  --container_url     <str>   URL to download the container from      [default: $container_url]"
-    echo "                                A container will only be downloaded if an URL is provided with this option, or '--dl_container' is used"
-    echo "  --container_dir     <str>   Dir to download the container to        [default: $container_dir]"
-    echo "  --dl_container              Force a redownload of the container     [default: $dl_container]"
-    echo "  --no_strict                 Don't use strict Bash settings ('set -euo pipefail') -- can be useful for troubleshooting"
-    echo "  -h/--help                   Print this help message and exit"
-    echo "  -v                          Print the version of this script and exit"
-    echo "  --version                   Print the version of $TOOL_NAME and exit"
-    echo
-    echo "TOOL DOCUMENTATION: $TOOL_DOCS"
+    echo -e "
+                        $0
+    v. $SCRIPT_VERSION by $SCRIPT_AUTHOR, $REPO_URL
+            =================================================
+
+DESCRIPTION:
+$DESCRIPTION
+
+USAGE / EXAMPLE COMMANDS:
+  - Basic usage example:
+      sbatch $0 -i data/fastq/sampleA_R1.fastq.gz -o data/fastq_subset
+  - Select 10% of reads instead of a fixed number:
+      sbatch $0 -i data/fastq/sampleA_R1.fastq.gz -o data/fastq_subset -p 0.1
+
+REQUIRED OPTIONS:
+  -i/--R1             <file>  Input R1 FASTQ file (if paired-end, R2 file name
+                              will be inferred)
+  -o/--outdir         <dir>   Output dir (will be created if needed; can't be
+                              the same as the input dir)
+
+OTHER KEY OPTIONS:
+  -n/--n_reads        <int>   Number of reads to select                         [default: $n_reads]
+  -p/--prop_reads     <num>   Proportion of reads to select, e.g. '0.1'         [default: off]
+                              (overrides -n/--n_reads)
+  --single_end                Sequences are single-end                          [default: $single_end]
+  --more_opts         <str>   Quoted string with one or more additional options
+                              for '$TOOL_BINARY'
+
+OUTPUT:
+  Subsampled FASTQ files will be in '<outdir>'. Additionally, '<outdir>/logs'
+  will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
+UTILITY OPTIONS:
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
+  --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
+  -h/--help                   Print this help message
+  -v/--version                Print script and $TOOL_NAME versions
+
+TOOL DOCUMENTATION:
+  $TOOL_DOCS
+"
 }
 
 # Function to source the script with Bash functions
@@ -82,7 +100,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -128,36 +149,41 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
 # ==============================================================================
 # Initiate variables
+version_only=false  # When true, just print tool & script version info and exit
 R1_in=
+R2_in=
 outdir=
 prop_reads=
-opts=
-version_only=false
+more_opts=
 
-# Parse command-line args
+# Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i | --R1 )         shift && R1_in=$1 ;;
-        -o | --outdir )     shift && outdir=$1 ;;
-        -n | --n_reads )    shift && n_reads=$1 ;;
-        -p | --prop_reads ) shift && prop_reads=$1 ;;
+        -i | --R1 )         check_val "$1" "${2:-}"; shift; R1_in=$1 ;;
+        -o | --outdir )     check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        -n | --n_reads )    check_val "$1" "${2:-}"; shift; n_reads=$1 ;;
+        -p | --prop_reads ) check_val "$1" "${2:-}"; shift; prop_reads=$1 ;;
         --single_end )      single_end=true ;;
-        --opts )            shift && opts=$1 ;;
-        --env_type )             shift && env_type=$1 ;;
-        --no_strict )       strict_bash=false ;;
-        --dl_container )    dl_container=true ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 && dl_container=true ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
-        -v | --version )         version_only=true ;;
+        -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
     esac
     shift
@@ -166,25 +192,44 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-[[ "$strict_bash" == true ]] && set -euo pipefail
+# Check software env
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$conda_path" "$container_path" "$dl_container"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
-# Infer the input dir and extension
-indir=$(dirname "$R1_in")
-extension=$(echo "$R1_in" | sed -E 's/.*(\.fa?s?t?q\.gz$)/\1/')
+# Check options provided to the script
+[[ -z "$R1_in" ]] && die "No input file specified, do so with -i/--R1" "$all_opts"
+[[ -z "$outdir" ]] && die "No output dir specified, do so with -o/--outdir" "$all_opts"
+[[ ! -f "$R1_in" ]] && die "Input R1 FASTQ file $R1_in does not exist"
+[[ "$(realpath -m "$(dirname "$R1_in")")" == "$(realpath -m "$outdir")" ]] &&
+    die "Input and output dirs can't be the same"
+
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
+
+# Define outputs based on script parameters
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR"
 
 # FASTQ filename parsing
+extension=$(echo "$R1_in" | sed -E 's/.*(\.fa?s?t?q\.gz$)/\1/')
 R1_basename=$(basename "$R1_in" | sed -E 's/.fa?s?t?q.gz//')
 if [[ "$single_end" == false ]]; then
     # Paired-end sequences
     R1_suffix=$(echo "$R1_in" | sed -E 's/.*(_R?1).*fa?s?t?q.gz/\1/')
     R2_suffix=${R1_suffix/1/2}
     R2_in=${R1_in/$R1_suffix/$R2_suffix}
-    
+
     [[ ! -f "$R2_in" ]] && die "Input R2 FASTQ file $R2_in does not exist"
     [[ "$R1_in" == "$R2_in" ]] && die "Input R1 and R2 FASTQ files are the same file, $R1_in"
 
@@ -196,16 +241,8 @@ else
     R1_out="$outdir"/"$sample_id".fastq.gz
 fi
 
-# Check options provided to the script
-[[ -z "$R1_in" ]] && die "No input file specified, do so with -i/--R1_in" "$all_opts"
-[[ -z "$outdir" ]] && die "No output dir specified, do so with -o/--outdir" "$all_opts"
-[[ ! -f "$R1_in" ]] && die "Input R1 FASTQ file $R1_in does not exist"
-[[ -n "$R2_in" && ! -f "$R1_in" ]] && die "Input R2 FASTQ file $R2_in does not exist"
-[[ "$indir" == "$outdir" ]] && Die "Input and output dirs can't be the same!"
-[[ "$R1_in" == "$R2_in" ]] && Die "Name parsing error: input R1 and R2 are the same file!"
-
-# Define outputs based on script parameters
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -213,50 +250,66 @@ LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
 log_time "Starting script $SCRIPT_NAME, version $SCRIPT_VERSION"
 echo "=========================================================================="
 echo "All options passed to this script:        $all_opts"
-echo "Output dir:                               $outdir"
+echo "Working directory:                        $PWD"
+echo
 echo "Input R1 FASTQ file:                      $R1_in"
 [[ "$single_end" == false ]] && echo "Input R2 FASTQ file:                      $R2_in"
+echo "Output dir:                               $outdir"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 echo "Reads are single-end:                     $single_end"
-[[ -n $opts ]] && echo "Additional options for $TOOL_NAME:        $opts"
+echo "Random seed:                              $rand"
+[[ -n $more_opts ]] && echo "Additional options for $TOOL_NAME:        $more_opts"
 log_time "Listing the input file(s):"
-ls -lh "$R1_in" "$R2_in"
+ls -lh "$R1_in"
+[[ "$single_end" == false ]] && ls -lh "$R2_in"
 [[ "$IS_SLURM" == true ]] && slurm_resources
 
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
 # STEP A: Count nr of input reads ---------------------------------------------
 log_time "Counting the number of reads in the input..."
-# Number of reads in input FASTQ file:
-n_total=$(zcat "$R1_in" | awk '{s++}END{print s/4}')
-# If prop_reads is given, calculate n_reads:
-[[ -n $prop_reads ]] && n_reads=$(python -c "print(int($n_total * $prop_reads))")
+# Number of reads in input FASTQ file (4 lines per read):
+n_total=$(zcat "$R1_in" | awk '{s++} END {print s/4}')
+# If prop_reads is given, calculate n_reads (rounded down to an integer):
+[[ -n $prop_reads ]] &&
+    n_reads=$(awk -v n="$n_total" -v p="$prop_reads" 'BEGIN {printf "%d", n * p}')
 # Report:
 echo "Input nr of reads:                        $n_total"
-[[ $prop_reads != "" ]] && echo "Proportion of reads to keep:              $prop_reads"
+[[ -n $prop_reads ]] && echo "Proportion of reads to keep:              $prop_reads"
 echo "Output number of reads:                   $n_reads"
 
 # STEP B: Run seqtk ------------------------------------------------------------
-# Forward reads:
+# NOTE: the same seed is used for R1 and R2, so that read pairs are kept intact.
+# 'eval' so that quoting inside --more_opts is honored, and '%q' so that paths
+# containing spaces survive it. $TOOL_BINARY is deliberately word-split
+# (it may include a container prefix).
 log_time "Running $TOOL_NAME..."
-runstats $TOOL_BINARY \
-    -s$rand "$R1_in" "$n_reads" $opts | gzip > "$R1_out"
-# Reverse reads:
+eval runstats "$TOOL_BINARY" \
+    -s"$rand" $more_opts "$(printf '%q' "$R1_in")" "$n_reads" | gzip > "$R1_out"
 if [[ "$single_end" == false ]]; then
     log_time "Running $TOOL_NAME for the reverse reads..."
-    runstats $TOOL_BINARY \
-        -s$rand "$R2_in" "$n_reads" | gzip > "$R2_out"
+    eval runstats "$TOOL_BINARY" \
+        -s"$rand" $more_opts "$(printf '%q' "$R2_in")" "$n_reads" | gzip > "$R2_out"
 fi
 
 # STEP C: Count reads in output ------------------------------------------------
 log_time "Counting the number of reads in the output..."
-n_R1_out=$(zcat "$R1_out" | awk '{s++}END{print s/4}')
-[[ "$single_end" == false ]] && n_R2_out=$(zcat "$R2_out" | awk '{s++}END{print s/4}')
+n_R1_out=$(zcat "$R1_out" | awk '{s++} END {print s/4}')
 log_time "Number of reads in output file(s):"
 echo "R1: $n_R1_out"
-[[ "$single_end" == false ]] && echo "R2: $n_R2_out"
+if [[ "$single_end" == false ]]; then
+    n_R2_out=$(zcat "$R2_out" | awk '{s++} END {print s/4}')
+    echo "R2: $n_R2_out"
+fi
 
-# Final reporting
+# ==============================================================================
+#                               WRAP-UP
+# ==============================================================================
 log_time "Listing files in the output dir:"
-ls -lhd "$(realpath "$outdir")"/"$sample_id"*
-final_reporting "$LOG_DIR"
+ls -lhd "$(realpath "$outdir")"/"$sample_id"* 2>/dev/null ||
+    log_time "WARNING: No output files found in the output dir $outdir"
+final_reporting

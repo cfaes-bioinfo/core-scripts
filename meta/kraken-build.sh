@@ -5,7 +5,10 @@
 #SBATCH --cpus-per-task=1
 #SBATCH --mail-type=END,FAIL
 #SBATCH --job-name=kraken_build
-#SBATCH --output=slurm-kraken_build-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
@@ -13,21 +16,21 @@
 # Constants - generic
 DESCRIPTION="Build a custom Kraken database
   Note: Standard Kraken databases can be downloaded from https://benlangmead.github.io/aws-indexes"
-SCRIPT_VERSION="2025-09-28"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=kraken2-build
 TOOL_NAME=Kraken-build
 TOOL_DOCS=https://github.com/DerrickWood/kraken2/blob/master/docs/MANUAL.markdown
 VERSION_COMMAND="$TOOL_BINARY --version"
 
-# Defaults - generics
-env_type=conda                  # Use a 'conda' env or a Singularity 'container'
+# Defaults - generic
+env_type=container          # 'conda' / 'container' / 'none'
+container_url=oras://community.wave.seqera.io/library/kraken2:2.17.2--30af40137eed4f5f
+container_dir="$HOME/containers" # Where to download a container to (if needed)
+container_path=             # Full path to a pre-downloaded container image
 conda_path=/fs/ess/PAS0471/conda/kraken_2.1.6
-container_url=
-container_dir="$HOME/containers"
-container_path=
 
 # Defaults - tool parameters
 libs=false
@@ -43,17 +46,18 @@ script_help() {
 
 DESCRIPTION:
 $DESCRIPTION
-    
+
 USAGE / EXAMPLE COMMANDS:
-  - Basic usage example:
+  - Build a DB with custom genomes:
       sbatch $0 -o refdata/kraken/my_db --genome_dir refdata/kraken/my_db/genomes
+  - Build a DB with standard reference libraries:
       sbatch $0 -o refdata/kraken/my_db --libs 'archaea,bacteria,viral'
-    
+
 REQUIRED OPTIONS:
-    -o/--db_dir       <dir>   Dir for the Kraken DB
-    
+  -o/--db_dir         <dir>   Dir for the Kraken DB
+
 OTHER KEY OPTIONS:
-    --libs            <str>   Comma-separated list of reference libraries       [default:none]
+  --libs              <str>   Comma-separated list of reference libraries       [default: none]
                               to include in the DB (see below for options)
                               Options: 'archaea', 'bacteria', 'viral', 'plasmid',
                               'human', 'fungi', 'plant', 'protozoa',
@@ -65,17 +69,26 @@ OTHER KEY OPTIONS:
                               (use this to add multiple genomes/files)
   --more_opts         <str>   Quoted string with one or more additional options
                               for $TOOL_NAME
-    
+
+OUTPUT:
+  Alongside the tool's own output, '<db_dir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
 UTILITY OPTIONS:
-  --env_type          <str>   Whether to use a Singularity/Apptainer container  [default: $env_type]
-                              ('container') or a Conda environment ('conda') 
-  --container_url     <str>   URL to download a container from                  [default (if any): $container_url]
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
   --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
-  --container_path    <file>  Local container image file ('.sif') to use        [default (if any): $container_path]
-  --conda_path        <dir>   Full path to a Conda environment to use           [default (if any): $conda_path]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
   -h/--help                   Print this help message
   -v/--version                Print script and $TOOL_NAME versions
-    
+
 TOOL DOCUMENTATION:
   $TOOL_DOCS
 "
@@ -88,7 +101,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -134,8 +150,11 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
@@ -150,18 +169,19 @@ threads=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -o | --db_dir )     shift && db_dir=$1 ;;
-        --genome_fa )       shift && genome_fa=$1 ;;
-        --genome_dir )      shift && genome_dir=$1 ;;
-        --libs )            shift && libs=$1 ;;
-        --more_opts )       shift && more_opts=$1 ;;
-        --env_type )        shift && env_type=$1 ;;
-        --conda_path )      shift && conda_path=$1 ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 ;;
-        --container_path )  shift && container_path=$1 ;;
+        -o | --db_dir )     check_val "$1" "${2:-}"; shift; db_dir=$1 ;;
+        --genome_fa )       check_val "$1" "${2:-}"; shift; genome_fa=$1 ;;
+        --genome_dir )      check_val "$1" "${2:-}"; shift; genome_dir=$1 ;;
+        --libs )            check_val "$1" "${2:-}"; shift; libs=$1 ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
         -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
@@ -172,19 +192,33 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
-[[ -z "$db_dir" ]] && die "No db dir specified, do so with -o/--db" "$all_opts"
+[[ -z "$db_dir" ]] && die "No db dir specified, do so with -o/--db_dir" "$all_opts"
+[[ -n "$genome_fa" && ! -f "$genome_fa" ]] && die "Genome FASTA file $genome_fa does not exist"
+[[ -n "$genome_dir" && ! -d "$genome_dir" ]] && die "Genome dir $genome_dir does not exist"
 
 # Define outputs based on script parameters
-LOG_DIR="$db_dir"/logs
-mkdir -p "$LOG_DIR" "$db_dir"
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$db_dir")/logs
+mkdir -p "$LOG_DIR"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -192,19 +226,27 @@ mkdir -p "$LOG_DIR" "$db_dir"
 log_time "Starting script $SCRIPT_NAME, version $SCRIPT_VERSION"
 echo "=========================================================================="
 echo "All options passed to this script:        $all_opts"
+echo "Working directory:                        $PWD"
+echo
 echo "Output database dir:                      $db_dir"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 [[ -n $genome_fa ]] && echo "Genome to be added to DB:                 $genome_fa"
 [[ -n $genome_dir ]] && echo "Dir with genomes to be added to DB:       $genome_dir"
 [[ $libs != false ]] && echo "Libraries to download:                    $libs"
 [[ -n $more_opts ]] && echo "Additional options for $TOOL_NAME:        $more_opts"
-[[ -n $genome_fa ]] && echo -e "\nListing the input genome(s):"
-[[ -n $genome_fa ]] && ls -lh "$genome_fa"
+if [[ -n $genome_fa ]]; then
+    log_time "Listing the input genome:"
+    ls -lh "$genome_fa"
+fi
 set_threads "$IS_SLURM"
 [[ "$IS_SLURM" == true ]] && slurm_resources
 
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
 # Download NCBI taxonomy
 if [[ ! -d "$db_dir"/taxonomy ]]; then
     log_time "Downloading taxonomy..."
@@ -215,9 +257,9 @@ fi
 
 # Download taxon-specific 'libraries'
 if [[ "$libs" != "false" ]]; then
-    
+
     IFS="," read -ra lib_array <<< "$libs"
-    
+
     for lib in "${lib_array[@]}"; do
         if [[ ! -d "$db_dir"/library/"$lib" ]]; then
             log_time "Downloading library: $lib..."
@@ -228,7 +270,7 @@ if [[ "$libs" != "false" ]]; then
     done
 fi
 
-# Add custom genoms
+# Add custom genomes
 if [[ -n "$genome_fa" ]]; then
     # If there is a single genome to be added
     log_time "Adding custom genome $genome_fa to Kraken library..."
@@ -246,15 +288,16 @@ fi
 
 # Build the database
 log_time "Building the database..."
-runstats $TOOL_BINARY \
+eval runstats $TOOL_BINARY \
     --build \
-    --db "$db_dir" \
+    --db "$(printf '%q' "$db_dir")" \
     --threads "$threads" \
     $more_opts
 
 # ==============================================================================
 #                               WRAP-UP
 # ==============================================================================
-log_time "Listing files in the output dir:"
-ls -lhd "$(realpath "$db_dir")"/*
-final_reporting "$LOG_DIR"
+log_time "Listing files in the database dir:"
+ls -lhd "$(realpath "$db_dir")"/* 2>/dev/null ||
+    log_time "WARNING: No files found in the database dir $db_dir"
+final_reporting

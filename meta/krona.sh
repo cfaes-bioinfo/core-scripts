@@ -5,57 +5,94 @@
 #SBATCH --mem=32G
 #SBATCH --mail-type=FAIL
 #SBATCH --job-name=krona
-#SBATCH --output=slurm-krona-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Make Krona plots from Kraken output"
-SCRIPT_VERSION="2024-09-18"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=ktImportTaxonomy
 TOOL_NAME=Krona
-VERSION_COMMAND="$TOOL_BINARY --version"
+TOOL_DOCS=https://github.com/marbl/Krona/wiki
+# NOTE: Krona has no version option, but prints its version in its help message
+VERSION_COMMAND="$TOOL_BINARY | grep -o 'KronaTools [0-9.]*'"
 
-# Defaults - generics
-env_type=conda                           # Use a 'conda' env or a Singularity 'container'
-conda_path=/fs/ess/PAS0471/jelmer/conda/krona
-version_only=false                 # When true, just print tool & script version info and exit
+# Defaults - generic
+env_type=container          # 'conda' / 'container' / 'none'
+container_url=oras://community.wave.seqera.io/library/kraken2:2.17.2--30af40137eed4f5f
+container_dir="$HOME/containers" # Where to download a container to (if needed)
+container_path=             # Full path to a pre-downloaded container image
+conda_path=
 
-# Defaults - software options
+# Defaults - tool parameters
 update_tax=false
-tax_opt=
+tax_dir=
 
 # ==============================================================================
 #                                   FUNCTIONS
 # ==============================================================================
 script_help() {
-    echo -e "\n                          $0"
-    echo "      (v. $SCRIPT_VERSION by $SCRIPT_AUTHOR, $REPO_URL)"
-    echo "        =============================================================="
-    echo "DESCRIPTION:"
-    echo "  $DESCRIPTION"
-    echo
-    echo "USAGE / EXAMPLE COMMANDS:"
-    echo "  - Basic usage:"
-    echo "      sbatch $0 -i results/kraken/sampleA_main.txt -o results/krona"
-    echo
-    echo "REQUIRED OPTIONS:"
-    echo "  -i/--infile         <file>  Input file: Kraken main output file with per-read results"
-    echo
-    echo "OTHER KEY OPTIONS:"
-    echo "  -o/--outdir         <dir>   Output dir (default is same as indir; dir will be created if needed)"
-    echo "  --update_tax                Update taxonomy prior to running Krona  [default: don't update]" 
-    echo "  --more_opts         <str>   Quoted string with additional options for $TOOL_NAME"
-    echo
-    echo "UTILITY OPTIONS:"
-    echo "  --conda_env         <dir>   Full path to a Conda environment to use [default: $conda_path]"
-    echo "  -h/--help                   Print this help message and exit"
-    echo "  -v                          Print the version of this script and exit"
-    echo "  --version                   Print the version of $TOOL_NAME and exit"
+    echo -e "
+                        $0
+    v. $SCRIPT_VERSION by $SCRIPT_AUTHOR, $REPO_URL
+            =================================================
+
+DESCRIPTION:
+$DESCRIPTION
+
+USAGE / EXAMPLE COMMANDS:
+  - Basic usage example, using an existing Krona taxonomy dir:
+      sbatch $0 -i results/kraken/sampleA.main.txt -o results/krona --tax_dir refdata/krona_taxonomy
+  - Download/update the taxonomy first (into '<outdir>/taxonomy'):
+      sbatch $0 -i results/kraken/sampleA.main.txt -o results/krona --update_tax
+
+REQUIRED OPTIONS:
+  -i/--infile         <file>  Input file: Kraken main output file with per-read results
+
+OTHER KEY OPTIONS:
+  -o/--outdir         <dir>   Output dir (will be created if needed)            [default: same as input dir]
+  --tax_dir           <dir>   Dir with a Krona taxonomy database                [default: none]
+                                - When using a Conda env, the taxonomy that is
+                                  part of the env is used by default
+                                - The Krona container does not include a
+                                  taxonomy, so then use this option and/or
+                                  '--update_tax'
+  --update_tax                Download/update the taxonomy prior to running     [default: don't update]
+                              Krona. Will be stored in '--tax_dir' if
+                              provided, otherwise in '<outdir>/taxonomy'
+  --more_opts         <str>   Quoted string with one or more additional options
+                              for $TOOL_NAME
+
+OUTPUT:
+  Alongside the tool's own output, '<outdir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
+UTILITY OPTIONS:
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
+  --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
+  -h/--help                   Print this help message
+  -v/--version                Print script and $TOOL_NAME versions
+
+TOOL DOCUMENTATION:
+  $TOOL_DOCS
+"
 }
 
 # Function to source the script with Bash functions
@@ -65,7 +102,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -111,27 +151,39 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
 # ==============================================================================
 # Initiate variables
+version_only=false  # When true, just print tool & script version info and exit
 infile=
 outdir=
+tax_opt=
 more_opts=
 
-# Parse command-line args
+# Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i | --infile )     shift && infile=$1 ;;
-        -o | --outdir )     shift && outdir=$1 ;;
+        -i | --infile )     check_val "$1" "${2:-}"; shift; infile=$1 ;;
+        -o | --outdir )     check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        --tax_dir )         check_val "$1" "${2:-}"; shift; tax_dir=$1 ;;
         --update_tax )      update_tax=true ;;
-        --more_opts )       shift && more_opts=$1 ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
-        -v | --version )         version_only=true ;;
+        -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
     esac
     shift
@@ -140,29 +192,41 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$conda_path"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$infile" ]] && die "No input file specified, do so with -i/--infile" "$all_opts"
 [[ ! -f "$infile" ]] && die "Input file $infile does not exist"
+[[ -n "$tax_dir" && "$update_tax" == false && ! -d "$tax_dir" ]] &&
+    die "Taxonomy dir $tax_dir does not exist (use '--update_tax' to create it)"
+[[ "$env_type" == "container" && -z "$tax_dir" && "$update_tax" == false ]] &&
+    die "The Krona container has no taxonomy: use '--tax_dir' and/or '--update_tax'" "$all_opts"
 
 # Define outputs based on script parameters
 [[ -z "$outdir" ]] && outdir=$(dirname "$infile")
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR"
 outfile="$outdir"/$(basename "${infile%.*}").html
-if [[ $update_tax == true ]]; then
-    taxfile="$outdir"/taxonomy.tab
-    tax_opt="-tax $taxfile"
-fi
-#taxfile="$conda_path"/opt/krona/taxonomy/taxonomy.tab
-
-# Test
+[[ "$update_tax" == true && -z "$tax_dir" ]] && tax_dir="$outdir"/taxonomy
+[[ -n "$tax_dir" ]] && tax_opt="-tax $tax_dir"
 [[ "$infile" == "$outfile" ]] && die "Input and output files have the same name: $infile"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -170,10 +234,13 @@ fi
 log_time "Starting script $SCRIPT_NAME, version $SCRIPT_VERSION"
 echo "=========================================================================="
 echo "All options passed to this script:        $all_opts"
+echo "Working directory:                        $PWD"
+echo
 echo "Input file:                               $infile"
 echo "Output file:                              $outfile"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 echo "Update taxonomy first?                    $update_tax"
-[[ $update_tax == true ]] && echo "Taxonomy file:                            $taxfile"
+[[ -n $tax_dir ]] && echo "Taxonomy dir:                             $tax_dir"
 [[ -n $more_opts ]] && echo "Additional options for $TOOL_NAME:        $more_opts"
 log_time "Listing the input file(s):"
 ls -lh "$infile"
@@ -183,13 +250,19 @@ set_threads "$IS_SLURM"
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
+# Download/update the taxonomy
 if [[ "$update_tax" == true ]]; then
-    log_time "Updating the taxonomy $TOOL_NAME..."
-    runstats "$conda_path"/opt/krona/updateTaxonomy.sh "$taxfile"
-    log_time "Taxonomy file:"
-    ls -lh "$taxfile"
+    log_time "Updating the $TOOL_NAME taxonomy..."
+    mkdir -p "$tax_dir"
+    runstats ${CONTAINER_PREFIX:-} ktUpdateTaxonomy.sh "$tax_dir"
+    log_time "Listing the taxonomy dir:"
+    ls -lh "$tax_dir"
 fi
 
+# Run the tool
 log_time "Running $TOOL_NAME..."
 runstats $TOOL_BINARY \
     -q 2 \
@@ -203,9 +276,11 @@ runstats $TOOL_BINARY \
 #? [-t <integer>]   Column of input files to use as taxonomy ID. [Default: '2']
 
 # Remove the dir with unneccessary files
-find "$outdir" -type d -wholename "${outfile}.files" -print0 | xargs --null rm -r
+find "$outdir" -type d -wholename "${outfile}.files" -print0 | xargs --null --no-run-if-empty rm -r
 
-# Final logging
+# ==============================================================================
+#                               WRAP-UP
+# ==============================================================================
 log_time "Listing the HTML output file:"
 ls -lh "$outfile"
-final_reporting "$LOG_DIR"
+final_reporting

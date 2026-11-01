@@ -5,7 +5,7 @@ library(tidyverse)
 # Define input files
 # I ran GhostKOALA via the webservice at https://www.kegg.jp/ghostkoala on 2025-03-05:
 ghostkoala_file <- "results/maize/KEGG/user_ko.txt"
-# Output of mcic-scripts/annot/kegg_map.R:
+# Output of core-scripts/dev/r-templates/kegg_map.R:
 pathway_file <- "results/maize/KEGG/pathway_map.tsv"
 
 # Define output files

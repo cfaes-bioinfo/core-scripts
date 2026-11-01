@@ -5,28 +5,31 @@
 #SBATCH --mem=32G
 #SBATCH --mail-type=FAIL
 #SBATCH --job-name=fastp
-#SBATCH --output=slurm-fastp-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run fastp to preprocess/QC FASTQ files"
-SCRIPT_VERSION="2026-05-08"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=fastp
 TOOL_NAME=fastp
 TOOL_DOCS=https://github.com/OpenGene/fastp
 VERSION_COMMAND="$TOOL_BINARY --version"
 
-# Defaults - generics
-env_type=container
+# Defaults - generic
+env_type=container          # 'conda' / 'container' / 'none'
+container_url=oras://community.wave.seqera.io/library/fastp:1.4.0--986d4e4cc1d911ee
+container_dir="$HOME/containers" # Where to download a container to (if needed)
+container_path=             # Full path to a pre-downloaded container image
 conda_path=
-container_url=oras://community.wave.seqera.io/library/fastp:1.3.3--2a2d5feb1eb1082f
-container_dir="$HOME/containers"
-container_path=
 
 # Defaults - tool parameters
 single_end=false
@@ -50,6 +53,8 @@ $DESCRIPTION
 USAGE / EXAMPLE COMMANDS:
   - Basic usage example:
       sbatch $0 -i data/A_R1.fastq.gz -o results/fastp
+  - Pass extra options to $TOOL_NAME (note the quoting):
+      sbatch $0 -i data/A_R1.fastq.gz -o results/fastp --more_opts \"--trim_poly_g\"
 
 REQUIRED OPTIONS:
   -i/--R1             <file>  Input R1/forward FASTQ file (R2 name will be inferred)
@@ -64,13 +69,23 @@ OTHER KEY OPTIONS:
   --more_opts         <str>   Quoted string with one or more additional options
                               for $TOOL_NAME
 
+OUTPUT:
+  Trimmed FASTQ files will be in '<outdir>', and fastp's HTML and JSON reports
+  in '<outdir>/reports'. Additionally, '<outdir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
 UTILITY OPTIONS:
-  --env_type          <str>   Whether to use a Singularity/Apptainer container  [default: $env_type]
-                              ('container') or a Conda environment ('conda')
-  --container_url     <str>   URL to download a container from                  [default (if any): $container_url]
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
   --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
-  --container_path    <file>  Local container image file ('.sif') to use        [default (if any): $container_path]
-  --conda_path        <dir>   Full path to a Conda environment to use           [default (if any): $conda_path]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
   -h/--help                   Print this help message
   -v/--version                Print script and $TOOL_NAME versions
 
@@ -86,7 +101,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -132,36 +150,41 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
 # ==============================================================================
 # Initiate variables
-version_only=false
+version_only=false  # When true, just print tool & script version info and exit
 R1_in=
+R2_in=
 outdir=
 more_opts=
 threads=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i | --R1 )         shift && R1_in=$1 ;;
-        -o | --outdir )     shift && outdir=$1 ;;
+        -i | --R1 )         check_val "$1" "${2:-}"; shift; R1_in=$1 ;;
+        -o | --outdir )     check_val "$1" "${2:-}"; shift; outdir=$1 ;;
         --single_end )      single_end=true ;;
         --save_unpaired )   save_unpaired=true ;;
-        --adapter )         shift && adapter=$1 ;;
-        --min_length )      shift && min_length=$1 ;;
-        --max_length )      shift && max_length=$1 ;;
-        --more_opts )       shift && more_opts=$1 ;;
-        --env_type )        shift && env_type=$1 ;;
-        --conda_path )      shift && conda_path=$1 ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 ;;
-        --container_path )  shift && container_path=$1 ;;
+        --adapter )         check_val "$1" "${2:-}"; shift; adapter=$1 ;;
+        --min_length )      check_val "$1" "${2:-}"; shift; min_length=$1 ;;
+        --max_length )      check_val "$1" "${2:-}"; shift; max_length=$1 ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
         -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
@@ -172,20 +195,33 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$R1_in" ]] && die "No input file specified, do so with -i/--R1" "$all_opts"
 [[ -z "$outdir" ]] && die "No output dir specified, do so with -o/--outdir" "$all_opts"
 [[ ! -f "$R1_in" ]] && die "Input file $R1_in does not exist"
+[[ "$save_unpaired" == true && "$single_end" == true ]] &&
+    die "Can't save unpaired output when input is single-end"
+
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
 
 # Define outputs based on script parameters
-LOG_DIR="$outdir"/logs
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
 REPORT_DIR="$outdir"/reports
 mkdir -p "$LOG_DIR" "$REPORT_DIR"
 
@@ -194,21 +230,29 @@ R1_suffix=$(basename "$R1_in" "$file_ext" | sed -E "s/.*(_R?1)_?[[:digit:]]*/\1/
 sample_id=$(basename "$R1_in" "$file_ext" | sed -E "s/${R1_suffix}_?[[:digit:]]*//")
 R1_out="$outdir"/"$sample_id""$R1_suffix""$file_ext"
 
-R2_arg=""
+# Build optional arguments ('%q' so that paths survive the 'eval' below)
+R2_arg=
 if [[ "$single_end" == false ]]; then
     R2_suffix=${R1_suffix/1/2}
     R2_in=${R1_in/$R1_suffix/$R2_suffix}
     [[ ! -f "$R2_in" ]] && die "Input file $R2_in does not exist"
     R2_out="$outdir"/"$sample_id""$R2_suffix""$file_ext"
-    R2_arg="--in2 $R2_in --out2 $R2_out"
+    R2_arg="--in2 $(printf '%q' "$R2_in") --out2 $(printf '%q' "$R2_out")"
 fi
 
-unpaired_arg=""
+unpaired_arg=
 if [[ "$save_unpaired" == true ]]; then
-    [[ "$single_end" == true ]] && die "Can't save unpaired output when input is single-end"
     unpaired_out="$outdir"/"$sample_id"_unpaired"$file_ext"
-    unpaired_arg="--unpaired1 $unpaired_out --unpaired2 $unpaired_out"
+    unpaired_arg="--unpaired1 $(printf '%q' "$unpaired_out") --unpaired2 $(printf '%q' "$unpaired_out")"
 fi
+
+length_opts="--length_required $min_length"
+[[ "$max_length" -gt 0 ]] && length_opts="$length_opts --length_limit $max_length"
+adapter_arg=
+[[ -n "$adapter" ]] && adapter_arg="--adapter_sequence $adapter"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -223,6 +267,7 @@ echo "Input R1 file:                            $R1_in"
 echo "Output R1 file:                           $R1_out"
 [[ "$single_end" == false ]] && echo "Output R2 file:                           $R2_out"
 [[ "$save_unpaired" == true ]] && echo "Output unpaired file:                     $unpaired_out"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 echo
 echo "Single-end mode:                          $single_end"
 echo "Save unpaired reads:                      $save_unpaired"
@@ -239,21 +284,23 @@ set_threads "$IS_SLURM"
 # ==============================================================================
 #                               RUN
 # ==============================================================================
-log_time "Running $TOOL_NAME..."
-length_opts="--length_required $min_length"
-[[ "$max_length" -gt 0 ]] && length_opts="$length_opts --length_limit $max_length"
-adapter_arg=""
-[[ -n "$adapter" ]] && adapter_arg="--adapter_sequence $adapter"
+# Load the software environment
+load_env
 
-runstats $TOOL_BINARY \
-    --in1 "$R1_in" \
-    --out1 "$R1_out" \
+# Run the tool
+log_time "Running $TOOL_NAME..."
+# 'eval' so that quoting inside --more_opts is honored, and '%q' so that paths
+# containing spaces survive it. $TOOL_BINARY is deliberately word-split
+# (it may include a container prefix).
+eval runstats "$TOOL_BINARY" \
+    --in1 "$(printf '%q' "$R1_in")" \
+    --out1 "$(printf '%q' "$R1_out")" \
     $R2_arg \
     $unpaired_arg \
     $adapter_arg \
     $length_opts \
-    --json "$REPORT_DIR"/"$sample_id".json \
-    --html "$REPORT_DIR"/"$sample_id".html \
+    --json "$(printf '%q' "$REPORT_DIR/$sample_id.json")" \
+    --html "$(printf '%q' "$REPORT_DIR/$sample_id.html")" \
     --thread "$threads" \
     $more_opts
 
@@ -261,5 +308,6 @@ runstats $TOOL_BINARY \
 #                               WRAP-UP
 # ==============================================================================
 log_time "Listing files in the output dir:"
-ls -lhd "$(realpath "$outdir")"/*
-final_reporting "$LOG_DIR"
+ls -lhd "$(realpath "$outdir")"/* 2>/dev/null ||
+    log_time "WARNING: No files found in the output dir $outdir"
+final_reporting

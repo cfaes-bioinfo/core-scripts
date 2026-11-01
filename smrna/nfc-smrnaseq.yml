@@ -1,11 +1,11 @@
 # Example/template parameter file for the Nextflow/nf-core smrnaseq pipeline (https://nf-co.re/smrnaseq)
-# Use with the shell script mcic-scripts/meta/nfcore_smrnaseq.sh
-# Jelmer Poelstra, last edited 2026-03-16 (https://github.com/mcic-osu/mcic-scripts)
+# Use with the shell script core-scripts/smrna/nfc-smrnaseq.sh
+# Jelmer Poelstra, last edited 2026-03-16 (https://github.com/cfaes-bioinfo/core-scripts)
 
 # ==============================================================================
 #           PIPELINE PARAMETERS THAT SHOULD *NOT* BE SPECIFIED HERE
 # ==============================================================================
-# When using the script mcic-scripts/meta/nfcore_smrnaseq.sh,
+# When using the script core-scripts/smrna/nfc-smrnaseq.sh,
 # don't use any of the following workflow parameters in this file,
 # but instead, pass those to the script directly:
 ## 'input:'       => Use the shell script's '--fq_dir' or '--samplesheet' option

@@ -48,7 +48,7 @@ for input_fa in $fasta_glob; do
         outdir_split="$outdir"/"$file_id_split"
         
         # BLAST with evalue 1e-6 and only keeping the single best hit for each query (=input entry)
-        sbatch -c8 mcic-scripts/blast/blast.sh \
+        sbatch -c8 core-scripts/align/blast.sh \
             -i "$fa_split" \
             -o "$outdir_split" \
             --db "$blast_db" \

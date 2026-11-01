@@ -5,88 +5,99 @@
 #SBATCH --mem=32G
 #SBATCH --mail-type=FAIL
 #SBATCH --job-name=resfinder
-#SBATCH --output=slurm-resfinder-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run ResFinder to detect AMR genes and point mutations in a bacterial genome assembly"
-SCRIPT_VERSION="2026-07-27"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=run_resfinder.py
 TOOL_NAME=ResFinder
 TOOL_DOCS=https://bitbucket.org/genomicepidemiology/resfinder
 VERSION_COMMAND="$TOOL_BINARY --version"
 
-# Defaults - generics
-env_type=container                           # Use a 'conda' env or a Singularity 'container'
-container_path=oras://community.wave.seqera.io/library/resfinder:4.7.2--93977212deab6a11
-conda_path=
-container_url=
-dl_container=false
+# Defaults - generic
+env_type=container                  # 'conda' / 'container' / 'none'
+container_url=oras://community.wave.seqera.io/library/resfinder:4.7.2--93977212deab6a11
 container_dir="$HOME/containers"
+container_path=
+conda_path=
 
 # Defaults - tool parameters
-get_db=true                         # Download the database
+get_db=true                         # Download the databases
 point_mut=true                      # Include point mutations
-acquired=true
+acquired=true                       # Include acquired genes
 min_cov=0.90                        # Coverage threshold for BLAST hits
 min_id=0.90                         # Identity threshold for BLAST hits
+db_dir=                             # Default: <outdir>/dbs
 
 # ==============================================================================
 #                                   FUNCTIONS
 # ==============================================================================
-# Help function
 script_help() {
-    echo "                          $0"
-    echo "      (v. $SCRIPT_VERSION by $SCRIPT_AUTHOR, $REPO_URL)"
-    echo "        =============================================================="
-    echo "DESCRIPTION:"
-    echo "  $DESCRIPTION"
-    echo
-    echo "USAGE / EXAMPLE COMMANDS:"
-    echo "  - Basic usage:"
-    echo "      sbatch $0 -i assemblies/sample15.fna -o results/resfinder/sample15"
-    echo "  - Loop over assemblies -- make sure to use a separate output dir for each:"
-    echo "    NOTE: for some reason it may be necessary to 'sleep' in between, or ResFinder will crash!"
-    echo "      for asm in result/assemblies/*fna; do"
-    echo '          outdir=results/resfinder/$(basename "$asm" .fna)'
-    echo '          sbatch mcic-scripts/bact/resfinder.sh -i "$asm" -o "$outdir"'
-    echo "          sleep 10s"
-    echo "      done"
-    echo
-    echo "REQUIRED OPTIONS:"
-    echo "  -i/--assembly   <file>      Input file: a nucleotide FASTA file with a genome assembly"
-    echo "  -o/--outdir     <dir>       Output dir (use a separate dir per assembly)"
-    echo "  --species       <str>       Species name -- see ResFinder docs for possible values"
-    echo
-    echo "OTHER KEY OPTIONS:"
-    echo "  --no_point_mut              Skip point-mutation-based resistance    [default: include]"
-    echo "  --no_aqcuired               Skip aqcuired genes                     [default: include]"
-    echo "  --min_cov           <num>   Coverage threshold                      [default: 0.90]"
-    echo "  --min_id            <num>   Identity threshold                      [default: 0.90]"
-    echo "  --db_dir                    Dir with/for ResFinder DBs              [default: <outdir>/dbs]"
-    echo "  --dont_get_db               Don't download the ResFinder DBs        [default: download]"
-    echo "  --opts              <str>   Quoted string with additional options for $TOOL_NAME"
-    echo
-    echo "UTILITY OPTIONS:"
-    echo "  --env_type               <str>   Use a Singularity container ('container') or a Conda env ('conda') [default: $env_type]"
-    echo "                                NOTE: If no default '--container_url' or '--container_dir' is listed below,"
-    echo "                                you'll have to provide one of these to run the script with a container."
-    echo "  --container_url     <str>   URL to download the container from      [default: $container_url]"
-    echo "                                A container will only be downloaded if an URL is provided with this option, or '--dl_container' is used"
-    echo "  --container_dir     <str>   Dir to download the container to        [default: $container_dir]"
-    echo "  --dl_container              Force a redownload of the container     [default: $dl_container]"
-    echo "  --conda_env         <dir>   Full path to a Conda environment to use [default: $conda_path]"
-    echo "  -h/--help                   Print this help message and exit"
-    echo "  -v                          Print the version of this script and exit"
-    echo "  --version                   Print the version of $TOOL_NAME and exit"
-    echo
-    echo "TOOL DOCUMENTATION: $TOOL_DOCS"
-    echo
+    echo -e "
+                        $0
+    v. $SCRIPT_VERSION by $SCRIPT_AUTHOR, $REPO_URL
+            =================================================
+
+DESCRIPTION:
+$DESCRIPTION
+
+USAGE / EXAMPLE COMMANDS:
+  - Basic usage example:
+      sbatch $0 -i assemblies/sample15.fna -o results/resfinder/sample15 --species salmonella
+  - Loop over assemblies -- make sure to use a separate output dir for each:
+    NOTE: for some reason it may be necessary to 'sleep' in between, or ResFinder will crash!
+      for asm in results/assemblies/*fna; do
+          outdir=results/resfinder/\$(basename \"\$asm\" .fna)
+          sbatch core-scripts/bact/resfinder.sh -i \"\$asm\" -o \"\$outdir\" --species salmonella
+          sleep 10s
+      done
+
+REQUIRED OPTIONS:
+  -i/--infile         <file>  Input genome assembly FASTA file
+  -o/--outdir         <dir>   Output dir (use a separate dir per assembly)
+  --species           <str>   Species name -- see ResFinder docs for possible values
+
+OTHER KEY OPTIONS:
+  --no_point_mut              Skip point-mutation-based resistance              [default: include]
+  --no_acquired               Skip acquired genes                               [default: include]
+  --min_cov           <num>   Coverage threshold                                [default: $min_cov]
+  --min_id            <num>   Identity threshold                                [default: $min_id]
+  --db_dir            <dir>   Dir with/for the ResFinder and PointFinder DBs    [default: <outdir>/dbs]
+  --dont_get_db               Don't download the ResFinder DBs                  [default: download]
+  --more_opts         <str>   Quoted string with one or more additional options
+                              for $TOOL_NAME
+
+TOOL DOCUMENTATION: $TOOL_DOCS
+
+OUTPUT:
+  Alongside the tool's own output, '<outdir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment (when using Conda)
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
+
+UTILITY OPTIONS:
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
+  --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
+  -h/--help                   Print this help message
+  -v/--version                Print script and $TOOL_NAME versions
+"
 }
 
 # Function to source the script with Bash functions
@@ -96,7 +107,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -142,40 +156,45 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
 # ==============================================================================
 # Initiate variables
+version_only=false  # When true, just print tool & script version info and exit
 infile=
 outdir=
 species=
-db_dir=
-opts=
-version_only=false
+more_opts=
+threads=
 
-# Parse command-line args
+# Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i | --assembly )   shift && infile=$1 ;;
-        -o | --outdir )     shift && outdir=$1 ;;
-        --species )         shift && species=$1 ;;
+        -i | --infile | --assembly ) check_val "$1" "${2:-}"; shift; infile=$1 ;;
+        -o | --outdir )     check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        --species )         check_val "$1" "${2:-}"; shift; species=$1 ;;
         --dont_get_db )     get_db=false ;;
-        --db_dir )          shift && db_dir=$1 ;;
-        --no_point_mut )    point_mut=false && point_arg="" ;;
-        --no_aqcuired )     acquired=false && acquired_arg="" ;;
-        --min_cov )         shift && readonly min_cov=$1 ;;
-        --min_id )          shift && readonly min_id=$1 ;;
-        --opts )            shift && opts=$1 ;;
-        --env_type )             shift && env_type=$1 ;;
-        --dl_container )    dl_container=true ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 && dl_container=true ;;
+        --db_dir )          check_val "$1" "${2:-}"; shift; db_dir=$1 ;;
+        --no_point_mut )    point_mut=false ;;
+        --no_acquired | --no_aqcuired ) acquired=false ;;
+        --min_cov )         check_val "$1" "${2:-}"; shift; min_cov=$1 ;;
+        --min_id )          check_val "$1" "${2:-}"; shift; min_id=$1 ;;
+        --more_opts | --opts ) check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
-        -v | --version )         version_only=true ;;
+        -v | --version)     version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
     esac
     shift
@@ -184,33 +203,51 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-#set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$conda_path" "$container_path" "$dl_container"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$infile" ]] && die "No input file specified, do so with -i/--infile" "$all_opts"
 [[ -z "$outdir" ]] && die "No output dir specified, do so with -o/--outdir" "$all_opts"
 [[ -z "$species" ]] && die "No species specified, do so with --species" "$all_opts"
 [[ ! -f "$infile" ]] && die "Input file $infile does not exist"
-[[ -n "$db_dir" && ! -d "$db_dir" ]] && die "DB dir $db_dir does not exist"
-[[ "$get_db" == false && -z "$db_dir" ]] && die "You have to specify a DB dir with --db_dir when using --dont_get_db"
+[[ -n "$db_dir" && "$get_db" == false && ! -d "$db_dir" ]] && die "DB dir $db_dir does not exist"
+[[ "$get_db" == false && -z "$db_dir" ]] &&
+    die "You have to specify a DB dir with --db_dir when using --dont_get_db" "$all_opts"
+
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
 
 # Define outputs based on script parameters
-LOG_DIR="$PWD"/"$outdir"/logs && mkdir -p "$LOG_DIR"
-[[ -z "$db_dir" ]] && db_dir="$outdir"/dbs && mkdir -p "$db_dir"
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR"
 
-# Make paths absolute since we have to move into the output dir
+# Make paths absolute, since the script moves around (into the DB and output dirs)
 infile=$(realpath "$infile")
-[[ ! "$outdir" =~ ^/ ]] && outdir="$PWD"/"$outdir"
-[[ ! "$db_dir" =~ ^/ ]] && db_dir="$PWD"/"$db_dir"
+outdir=$(realpath "$outdir")
+[[ -z "$db_dir" ]] && db_dir="$outdir"/dbs
+db_dir=$(realpath -m "$db_dir")
+mkdir -p "$db_dir"
 
-# Define args
-[[ "$point_mut" == true ]] && point_arg="--point"
-[[ "$acquired" == true ]] && acquired_arg="--acquired"
+# Build the tool arguments
+point_opt= && [[ "$point_mut" == true ]] && point_opt="--point"
+acquired_opt= && [[ "$acquired" == true ]] && acquired_opt="--acquired"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                         REPORT PARSED OPTIONS
@@ -218,60 +255,75 @@ infile=$(realpath "$infile")
 log_time "Starting script $SCRIPT_NAME, version $SCRIPT_VERSION"
 echo "=========================================================================="
 echo "All options passed to this script:        $all_opts"
+echo "Working directory:                        $PWD"
+echo
 echo "Input genome assembly FASTA file:         $infile"
 echo "Output dir:                               $outdir"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 echo "Database dir:                             $db_dir"
+echo "Download the databases:                   $get_db"
 echo "Species:                                  $species"
 echo "Include point mutations:                  $point_mut"
 echo "Include acquired genes:                   $acquired"
 echo "Min. coverage threshold:                  $min_cov"
 echo "Min. identity threshold:                  $min_id"
-[[ -n $opts ]] && echo "Additional options for $TOOL_NAME:        $opts"
+[[ -n $more_opts ]] && echo "Additional options for $TOOL_NAME:        $more_opts"
 log_time "Listing the input file(s):"
 ls -lh "$infile"
+set_threads "$IS_SLURM"
 [[ "$IS_SLURM" == true ]] && slurm_resources
 
 # ==============================================================================
 #                               RUN
 # ==============================================================================
-# Download/update the database
+# Load the software environment
+load_env
+
+# Download/update the databases
+# NOTE: INSTALL.py needs 'kma_index', which is only available inside the
+#       container, so it is run with the container prefix
 if [[ "$get_db" == true ]]; then
     log_time "Downloading the ResFinder database into $db_dir/resfinder_db ..."
     cd "$db_dir" || die "Can't move to DB dir $db_dir"
-    [[ -d resfinder_db ]] && rm -r resfinder_db
-    
+    rm -rf resfinder_db
+
     git clone https://bitbucket.org/genomicepidemiology/resfinder_db
-    cd resfinder_db || exit 1
-    python3 INSTALL.py #&> "$LOG_DIR"/resfinder_db.log
+    cd resfinder_db || die "Can't move to resfinder_db"
+    ${CONTAINER_PREFIX:-} python3 INSTALL.py
 
     if [[ "$point_mut" == true ]]; then
         log_time "Downloading the PointFinder database into $db_dir/pointfinder_db ..."
         cd "$db_dir" || die "Can't move to DB dir $db_dir"
-        [[ -d pointfinder_db ]] && rm -r pointfinder_db
+        rm -rf pointfinder_db
 
         git clone https://bitbucket.org/genomicepidemiology/pointfinder_db
-        cd pointfinder_db || exit 1
-        python3 INSTALL.py #&> "$LOG_DIR"/pointfinder_db.log
+        cd pointfinder_db || die "Can't move to pointfinder_db"
+        ${CONTAINER_PREFIX:-} python3 INSTALL.py
     fi
 fi
 
-# Move the output dir
+# Move into the output dir
 log_time "Moving into the output dir $outdir..."
 cd "$outdir" || die "Can't move to output dir $outdir"
 
+# Run the tool
 log_time "Running $TOOL_NAME..."
-runstats $TOOL_BINARY \
-    --inputfasta "$infile" \
-    --outputPath "$outdir" \
-    --species "$species" \
+eval runstats "$TOOL_BINARY" \
+    --inputfasta "$(printf '%q' "$infile")" \
+    --outputPath "$(printf '%q' "$outdir")" \
+    --species "$(printf '%q' "$species")" \
     --min_cov "$min_cov" \
     --threshold "$min_id" \
-    --db_path_res "$db_dir"/resfinder_db \
-    --db_path_point "$db_dir"/pointfinder_db \
-    $acquired_arg \
-    $point_arg \
-    $opts
+    --db_path_res "$(printf '%q' "$db_dir")"/resfinder_db \
+    --db_path_point "$(printf '%q' "$db_dir")"/pointfinder_db \
+    $acquired_opt \
+    $point_opt \
+    $more_opts
 
+# ==============================================================================
+#                               WRAP-UP
+# ==============================================================================
 log_time "Listing files in the output dir:"
-ls -lh
-final_reporting "$LOG_DIR"
+ls -lhd "$outdir"/* 2>/dev/null ||
+    log_time "WARNING: No files found in the output dir $outdir"
+final_reporting   # Note: reads the LOG_DIR global, takes no args

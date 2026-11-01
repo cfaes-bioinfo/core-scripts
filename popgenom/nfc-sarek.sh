@@ -5,34 +5,37 @@
 #SBATCH --mem=16G
 #SBATCH --mail-type=END,FAIL
 #SBATCH --job-name=nfc_sarek
-#SBATCH --output=slurm-nfc_sarek-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run the Nextflow/nf-core Sarek pipeline (https://nf-co.re/sarek) for genomic variant calling"
-SCRIPT_VERSION="2026-09-02"
+SCRIPT_VERSION="2026-11-01"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY="nextflow run"
 export TOOL_NAME="Nextflow"
 VERSION_COMMAND="nextflow -v"
 
 # Constants - specific
 WORKFLOW_NAME=nf-core/sarek                            # The name of the nf-core workflow
-OSC_CONFIG_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/nextflow/osc.config # Nextflow <=> OSC config file
+OSC_CONFIG_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/nextflow/osc.config # Nextflow <=> OSC config file
 TOOL_DOCS=https://nf-co.re/sarek
 
 # Defaults - pipeline parameters
-workflow_version=3.8.1                                 # The version of the nf-core workflow
+workflow_version=3.11.0                                # The version of the nf-core workflow
 resume=true && resume_arg="-resume"                    # Resume the workflow from wherever it left off
 
 # Defaults - generics
 conda_path=/fs/ess/PAS0471/jelmer/conda/nextflow
 osc_account=PAS0471
-[[ -n $SLURM_JOB_ACCOUNT ]] && osc_account=$(echo "$SLURM_JOB_ACCOUNT" | tr "[:lower:]" "[:upper:]")
+[[ -n "${SLURM_JOB_ACCOUNT:-}" ]] && osc_account=$(echo "$SLURM_JOB_ACCOUNT" | tr "[:lower:]" "[:upper:]")
 work_dir=/fs/scratch/"$osc_account"/$USER/nfc-sarek    # 'work dir' for initial outputs (selected, final outputs go to the outdir)
 profile="singularity"                                  # 'singularity' to have the workflow use containers (alternatively, 'conda')
 
@@ -42,7 +45,7 @@ profile="singularity"                                  # 'singularity' to have t
 script_help() {
     echo -e "
                         $0
-    v. $SCRIPT_VERSION by $SCRIPT_AUTHOR, $REPO_URL)
+    v. $SCRIPT_VERSION by $SCRIPT_AUTHOR, $REPO_URL
             =================================================
 
 DESCRIPTION:
@@ -56,7 +59,7 @@ REQUIRED OPTIONS:
   --ref_fasta         <file>  Reference genome FASTA file
   -o/--outdir         <dir>   Output dir (will be created if needed)
   -p/--params         <file>  YAML file with workflow parameters. As a template,
-                              use 'mcic-scripts/popgenom/nfcore_sarek_params.yml'
+                              use 'core-scripts/popgenom/nfc-sarek.params.yml'
 
 TO SPECIFY INPUT FASTQ FILES, USE ONE OF THE FOLLOWING TWO OPTIONS:
   --samplesheet       <file>  Input samplesheet CSV file (see https://nf-co.re/sarek/usage)
@@ -71,13 +74,21 @@ ADVANCED NEXTFLOW-RELATED OPTIONS:
   --work_dir           <dir>  Scratch (work) dir for the workflow               [default: $work_dir]
                               This is where all workflow results are stored
                               before final results are copied to the output dir.
-  --container_dir     <dir>   Directory with container images                   [default: $container_dir]
+  --container_dir     <dir>   Directory with container images                   [default: <work_dir>/containers]
   --config            <file>  Additional Nextflow config file                   [default: none]
                               Settings in this file will override defaults.
-                              The mcic-scripts OSC config file is always included
-                              (https://github.com/mcic-osu/mcic-scripts/blob/main/nextflow/osc.config)
+                              The core-scripts OSC config file is always included
+                              (https://github.com/cfaes-bioinfo/core-scripts/blob/main/nextflow/osc.config)
   --profile            <str>  Name of a 'profile' from a config file that       [default: $profile]
                               should be used
+
+OUTPUT:
+  Alongside the workflow's own output, '<outdir>/logs' will contain:
+    command.txt     - The command that was run, plus this script's Git commit
+    versions.txt    - Versions of this script and of $TOOL_NAME
+    shell_env.txt   - The shell environment (credential-like values redacted)
+    conda_env.yml   - The Conda environment of $TOOL_NAME
+    slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
 
 UTILITY OPTIONS:
   --conda_path        <dir>   Full path to a Nextflow Conda environment to use  [default: $conda_path]
@@ -96,7 +107,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -150,18 +164,17 @@ nextflow_setup() {
 
     # Limit memory for Nextflow main process - see https://www.nextflow.io/blog/2021/5_tips_for_hpc_users.html
     export NXF_OPTS='-Xms1g -Xmx4g'
-
-    # Nextflow's new v2 config parser rejects the classic `if { withName: ... }`
-    # pattern used in nf-core/sarek's modules.config - force the legacy v1 parser
-    export NXF_SYNTAX_PARSER=v1
 }
 
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP I
 # ==============================================================================
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                     PARSE COMMAND-LINE OPTIONS
@@ -178,18 +191,20 @@ container_dir=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -o | --outdir )             shift && outdir=$1 ;;
-        -p | --params )             shift && params_file=$1 ;;
-        --fq_dir )                  shift && fq_dir=$1 ;;
-        --samplesheet )             shift && samplesheet=$1 ;;
-        --ref_fasta )               shift && ref_fasta=$1 ;;
-        --workflow_version )        shift && workflow_version=$1 ;;
-        --container_dir )           shift && container_dir=$1 ;;
-        --config | -config )        shift && config_file=$1 ;;
-        --profile | -profile )      shift && profile=$1 ;;
-        --work_dir | -work-dir )    shift && work_dir=$1 ;;
+        -o | --outdir )             check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        -p | --params )             check_val "$1" "${2:-}"; shift; params_file=$1 ;;
+        --fq_dir )                  check_val "$1" "${2:-}"; shift; fq_dir=$1 ;;
+        --samplesheet )             check_val "$1" "${2:-}"; shift; samplesheet=$1 ;;
+        --ref_fasta )               check_val "$1" "${2:-}"; shift; ref_fasta=$1 ;;
+        --workflow_version )        check_val "$1" "${2:-}"; shift; workflow_version=$1 ;;
+        --container_dir )           check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --conda_path )              check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --config | -config )        check_val "$1" "${2:-}"; shift; config_file=$1 ;;
+        --profile | -profile )      check_val "$1" "${2:-}"; shift; profile=$1 ;;
+        --work_dir | -work-dir )    check_val "$1" "${2:-}"; shift; work_dir=$1 ;;
         --restart | -restart )      resume=false && resume_arg= ;;
         -h | --help )               script_help; exit 0 ;;
         -v | --version )            version_only=true ;;
@@ -197,6 +212,13 @@ while [ "$1" != "" ]; do
     esac
     shift
 done
+
+# Print version info and exit, if requested (this needs the Nextflow env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check input
 [[ -z "$outdir" ]] && die "Please specify an output dir with -o/--outdir" "$all_opts"
@@ -212,18 +234,20 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP II
 # ==============================================================================
-# Bash strict settings
-set -euo pipefail
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
-
 # Build the config argument
 OSC_CONFIG="$outdir"/$(basename "$OSC_CONFIG_URL")
 config_arg="-c $OSC_CONFIG"
-[[ -n "$config_file" ]] && config_arg="$config_arg -c ${config_file/,/ -c }"
+[[ -n "$config_file" ]] && config_arg="$config_arg -c ${config_file//,/ -c }"
 
 # Other output dirs
 [[ -z "$container_dir" ]] && container_dir="$work_dir"/containers
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                               REPORT
@@ -250,7 +274,7 @@ echo "==========================================================================
 echo "Listing the input files:"
 ls -lh "$ref_fasta"
 echo "=========================================================================="
-load_env "$conda_path"
+load_env
 nextflow_setup
 set_threads "$IS_SLURM"
 [[ "$IS_SLURM" = true ]] && slurm_resources
@@ -260,11 +284,11 @@ set_threads "$IS_SLURM"
 # ==============================================================================
 # Make necessary output dirs
 log_time "Creating the output and 'work' directories..."
-mkdir -pv "$work_dir" "$container_dir" "$outdir"/logs
+mkdir -pv "$work_dir" "$container_dir" "$outdir"
 
 # Download the OSC config file
 if [[ ! -f "$OSC_CONFIG" ]]; then
-    log_time "Downloading the mcic-scripts Nextflow OSC config file to $OSC_CONFIG..."
+    log_time "Downloading the core-scripts Nextflow OSC config file to $OSC_CONFIG..."
     wget -q -O "$OSC_CONFIG" "$OSC_CONFIG_URL"
 fi
 
@@ -306,5 +330,6 @@ runstats $TOOL_BINARY $WORKFLOW_NAME \
 
 # Report
 log_time "Listing files in the output dir:"
-ls -lhd "$(realpath "$outdir")"/*
-final_reporting "$LOG_DIR"
+ls -lhd "$(realpath "$outdir")"/* 2>/dev/null ||
+    log_time "WARNING: No files found in the output dir $outdir"
+final_reporting

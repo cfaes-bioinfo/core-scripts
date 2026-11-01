@@ -1,10 +1,13 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #SBATCH --account=PAS0471
 #SBATCH --time=48:00:00
 #SBATCH --mem=16G
 #SBATCH --mail-type=END,FAIL
 #SBATCH --job-name=nfc_rnaseq
-#SBATCH --output=slurm-nfc_rnaseq-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 #TODO - Edit MultiQC config so it doesn't include samtools stats
 
@@ -14,17 +17,17 @@
 # Constants - generic
 DESCRIPTION="Run the Nextflow-core RNAseq pipeline from https://nf-co.re/rnaseq
   with aligner option STAR => Salmon"
-SCRIPT_VERSION="2026-07-27"
+SCRIPT_VERSION="2026-11-01"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY="nextflow run"
 export TOOL_NAME="nextflow"
 VERSION_COMMAND="nextflow -v"
 
 # Constants - specific
 WORKFLOW_NAME=nf-core/rnaseq                           # The name of the nf-core workflow
-OSC_CONFIG_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/nextflow/osc.config # Nextflow <=> OSC config file
+OSC_CONFIG_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/nextflow/osc.config # Nextflow <=> OSC config file
 ALIGNER_OPT="--aligner star_salmon "                   # Always use STAR => Salmon
 
 # Defaults - pipeline parameters
@@ -36,13 +39,13 @@ salmon_seqbias=true                                    # Pass the --seqBias opti
 rm_rrna=true                                           # Run SortMeRNA to remove rRNA
 
 # Defaults - infrastructure
-conda_path=/fs/ess/PAS0471/jelmer/conda/nextflow   # Conda environment with Nextflow & nf-core tools
+env_type=conda                                         # 'conda' / 'none' (Nextflow itself isn't run in a container)
+conda_path=/fs/ess/PAS0471/jelmer/conda/nextflow       # Conda environment with Nextflow & nf-core tools
 osc_account=PAS0471                                    # If the script is submitted with another project, this will be updated (line below)
-[[ -n $SLURM_JOB_ACCOUNT ]] && osc_account=$(echo "$SLURM_JOB_ACCOUNT" | tr "[:lower:]" "[:upper:]")
+[[ -n "${SLURM_JOB_ACCOUNT:-}" ]] && osc_account=$(echo "$SLURM_JOB_ACCOUNT" | tr "[:lower:]" "[:upper:]")
 container_dir=/fs/scratch/"$osc_account"/containers    # The workflow will download containers to this dir
 work_dir=/fs/scratch/"$osc_account"/$USER/nfc-rnaseq   # 'work dir' for initial outputs (selected, final outputs go to the outdir)
 profile="singularity"                                  # 'singularity' to have the workflow use containers (alternatively, 'conda')
-version_only=false                                     # When true, just print tool & script version info and exit 
 
 # ==============================================================================
 #                                FUNCTIONS
@@ -86,16 +89,19 @@ script_help() {
     echo "                                - Required container images will be downloaded here when not already present" 
     echo "  --config            <file>  Additional Nextflow config file         [default: none]"
     echo "                                - Settings in this file will override default settings"
-    echo "                                - Note that the mcic-scripts OSC config file will always be included"
-    echo "                                  (https://github.com/mcic-osu/mcic-scripts/blob/main/nextflow/osc.config)"
+    echo "                                - Note that the core-scripts OSC config file will always be included"
+    echo "                                  (https://github.com/cfaes-bioinfo/core-scripts/blob/main/nextflow/osc.config)"
     echo "  --profile            <str>  Name of a 'profile' from a config file that should be used [default: $profile]"
     echo "  --work_dir           <dir>  Scratch (work) dir for the workflow     [default: $work_dir]"
     echo "                                - This is where the workflow results will be stored before final results are copied to the output dir."
-    echo "  --version                   Print the version of Nextflow and exit"
     echo
     echo "UTILITY OPTIONS"
+    echo "  --env_type          <str>   Software environment for Nextflow: 'conda' or 'none'  [default: $env_type]"
+    echo "                                ('none': Nextflow must already be available in your PATH)"
+    echo "                                - The workflow's own tools always run in containers or Conda envs, see '--profile'"
+    echo "  --conda_path        <dir>   Full path to a Conda environment with Nextflow [default: $conda_path]"
     echo "  -h/--help                   Print this help message and exit"
-    echo "  -v                          Print the version of this script and exit"
+    echo "  -v/--version                Print script and Nextflow versions and exit"
     echo
     echo "HARDCODED WORKFLOW OPTIONS & DEFAULTS THAT DIFFER FROM THE WORKFLOW DEFAULTS:"
     echo "  - The option '--aligner star_salmon' is hardcoded (always used)"
@@ -106,9 +112,9 @@ script_help() {
     echo "          (see the '--biotype_qc' option of this script above)"
     echo
     echo "SOME KEY OUTPUT FILES:"
+    echo "  - '<outdir>/logs' contains command.txt, versions.txt, shell_env.txt, conda_env.yml, and a copy of the Slurm log"
     echo "  - HTML file with summary of results: <outdir>/multiqc/star_salmon/multiqc_report.html"
     echo "  - Gene counts for use with DESeq2 in <outdir>/star_salmon/salmon.merged.gene_counts_length_scaled.rds"
-    echo "    Use the script 'mcic-scripts/rnaseq/nfcore_rnaseq_mkdeseq.R' to get started with that."
     echo
     echo "NFCORE RNASEQ WORKFLOW DOCUMENTATION:"
     echo "   - https://nf-co.re/rnaseq "
@@ -127,7 +133,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -187,12 +196,16 @@ nextflow_setup() {
 #                          INFRASTRUCTURE SETUP I
 # ==============================================================================
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                     PARSE COMMAND-LINE OPTIONS
 # ==============================================================================
+version_only=false  # When true, just print tool & script version info and exit
 samplesheet=
 ref_annot=
 ref_fasta=
@@ -204,54 +217,68 @@ salmon_opts=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i | --samplesheet )        shift && samplesheet=$1 ;;
-        -o | --outdir )             shift && outdir=$1 ;;
-        --ref_annot )               shift && ref_annot=$1 ;;
-        --ref_fasta )               shift && ref_fasta=$1 ;;
+        -i | --samplesheet )        check_val "$1" "${2:-}"; shift; samplesheet=$1 ;;
+        -o | --outdir )             check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        --ref_annot )               check_val "$1" "${2:-}"; shift; ref_annot=$1 ;;
+        --ref_fasta )               check_val "$1" "${2:-}"; shift; ref_fasta=$1 ;;
         --biotype_qc )              biotype_qc=true ;;
         --no_gcbias )               salmon_gcbias=false ;;
         --no_seqbias )              salmon_seqbias=false ;;
         --no_rrna_removal )         rm_rrna=false ;;
-        --more_opts )               shift && more_opts=$1 ;;
-        --workflow_version )        shift && workflow_version=$1 ;;
-        --container_dir )           shift && container_dir=$1 ;;
-        --config | -config )        shift && config_file=$1 ;;
-        --profile | -profile )      shift && profile=$1 ;;
-        --work_dir | -work-dir )    shift && work_dir=$1 ;;
+        --more_opts )               check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --workflow_version )        check_val "$1" "${2:-}"; shift; workflow_version=$1 ;;
+        --container_dir )           check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --config | -config )        check_val "$1" "${2:-}"; shift; config_file=$1 ;;
+        --profile | -profile )      check_val "$1" "${2:-}"; shift; profile=$1 ;;
+        --work_dir | -work-dir )    check_val "$1" "${2:-}"; shift; work_dir=$1 ;;
         --restart | -restart )      resume=false && resume_arg= ;;
+        --env_type )                check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )              check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
         -h | --help )               script_help; exit 0 ;;
-        -v | --version )                 version_only=true ;;
-        * )                         script_help; die "Invalid option $1";;
+        -v | --version )            version_only=true ;;
+        * )                         die "Invalid option $1" "$all_opts" ;;
     esac
     shift
 done
 
-# Check input
-[[ -z "$samplesheet" ]] && die "Please specify a samplesheet with -i" "$all_opts"
-[[ -z "$ref_fasta" ]] && die "Please specify a genome FASTA file with -f" "$all_opts"
-[[ -z "$ref_annot" ]] && die "Please specify an annotation (GFF/GTF) file with -g" "$all_opts"
-[[ -z "$outdir" ]] && die "Please specify an output dir with -o" "$all_opts"
+# ==============================================================================
+#                          INFRASTRUCTURE SETUP
+# ==============================================================================
+# Check software env
+# NOTE: Nextflow itself is not run in a container: it needs to call Slurm and Apptainer
+[[ "$env_type" == "container" ]] &&
+    die "Nextflow can't be run in a container with this script: use --env_type 'conda' or 'none'" "$all_opts"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    nextflow_setup
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
+
+# Check options provided to the script
+[[ -z "$samplesheet" ]] && die "Please specify a samplesheet with -i/--samplesheet" "$all_opts"
+[[ -z "$ref_fasta" ]] && die "Please specify a genome FASTA file with --ref_fasta" "$all_opts"
+[[ -z "$ref_annot" ]] && die "Please specify an annotation (GFF/GTF) file with --ref_annot" "$all_opts"
+[[ -z "$outdir" ]] && die "Please specify an output dir with -o/--outdir" "$all_opts"
 [[ ! -f "$samplesheet" ]] && die "Samplesheet $samplesheet does not exist"
 [[ ! -f "$ref_fasta" ]] && die "Reference FASTA file $ref_fasta does not exist"
 [[ ! -f "$ref_annot" ]] && die "Reference annotation file $ref_annot does not exist"
 
-# ==============================================================================
-#                          INFRASTRUCTURE SETUP II
-# ==============================================================================
-# Bash strict settings
-set -euo pipefail
-
-# Load software
-load_env "$conda_path"
-nextflow_setup
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Warn if the output dir already holds results from a previous run
+# (not when resuming a run, since the output dir is then expected to hold files)
+[[ "$resume" == false ]] && check_outdir "$outdir"
 
 # Build the config argument
 OSC_CONFIG="$outdir"/$(basename "$OSC_CONFIG_URL")
 config_arg="-c $OSC_CONFIG"
-[[ -n "$config_file" ]] && config_arg="$config_arg -c ${config_file/,/ -c }"
+[[ -n "$config_file" ]] && config_arg="$config_arg -c ${config_file//,/ -c }"
 
 # Setup Nextflow arguments: annotation filetype
 if [[ "$ref_annot" =~ .*\.gff ]]; then
@@ -267,19 +294,27 @@ fi
 # are passed as the string "true" by recent Nextflow versions (>=26.04), which fails validation
 [[ "$biotype_qc" == false ]] && skip_biotype_qc=true || skip_biotype_qc=false
 params_file="$outdir"/nfc-rnaseq_params.json
-if [[ "$salmon_gcbias" == true ]]; then
-   [[ "$salmon_seqbias" == true ]] && salmon_opts=(--extra_salmon_quant_args '--gcBias --seqBias')
-   [[ "$salmon_seqbias" == false ]] && salmon_opts=(--extra_salmon_quant_args ' --gcBias')
-else
-    [[ "$salmon_seqbias" == true ]] && salmon_opts=(--extra_salmon_quant_args ' --seqBias')
+# NOTE: salmon_opts is a string with embedded quotes, which are interpreted by 'eval' below
+if [[ "$salmon_gcbias" == true && "$salmon_seqbias" == true ]]; then
+    salmon_opts="--extra_salmon_quant_args '--gcBias --seqBias'"
+elif [[ "$salmon_gcbias" == true ]]; then
+    salmon_opts="--extra_salmon_quant_args ' --gcBias'"
+elif [[ "$salmon_seqbias" == true ]]; then
+    salmon_opts="--extra_salmon_quant_args ' --seqBias'"
 fi
 
 # Check nr of samples
 nsamples=$(tail -n+2 "$samplesheet" | wc -l)
 
 # Other output dirs
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
+# NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
+#       script (or the tool) changes the working dir later on
+LOG_DIR=$(realpath -m "$outdir")/logs
+mkdir -p "$LOG_DIR"
 trace_dir="$outdir"/pipeline_info
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # ==============================================================================
 #                               REPORT
@@ -294,6 +329,7 @@ echo "Nr of samples in the samplesheet: $nsamples"
 echo "Reference genome FASTA file:      $ref_fasta"
 echo "Reference genome annotation file: $ref_annot"
 echo "Output dir:                       $outdir"
+echo "Working directory:                $PWD"
 echo
 echo "OTHER WORKFLOW SETTINGS:"
 echo "Run biotype QC?                   $biotype_qc"
@@ -321,6 +357,10 @@ set_threads "$IS_SLURM"
 # ==============================================================================
 #                              RUN
 # ==============================================================================
+# Load the software environment, and set up Nextflow
+load_env
+nextflow_setup
+
 # Make necessary dirs
 log_time "Creating the output directories..."
 mkdir -pv "$work_dir" "$container_dir" "$outdir"/logs "$trace_dir"
@@ -331,7 +371,7 @@ printf '{\n    "remove_ribo_rna": %s,\n    "skip_biotype_qc": %s\n}\n' \
 
 # Download the OSC config file
 if [[ ! -f "$OSC_CONFIG" ]]; then
-    log_time "Downloading the mcic-scripts Nextflow OSC config file to $OSC_CONFIG..."
+    log_time "Downloading the core-scripts Nextflow OSC config file to $OSC_CONFIG..."
     wget -q -O "$OSC_CONFIG" "$OSC_CONFIG_URL"
 fi
 
@@ -342,14 +382,14 @@ fi
 
 # Run the workflow
 log_time "Starting the workflow.."
-runstats $TOOL_BINARY $WORKFLOW_NAME \
+eval runstats "$TOOL_BINARY" "$WORKFLOW_NAME" \
     -r $workflow_version \
     --input "$samplesheet" \
     --outdir "$outdir" \
     --fasta "$ref_fasta" \
     $annot_opt \
     $ALIGNER_OPT \
-    "${salmon_opts[@]}" \
+    $salmon_opts \
     -params-file "$params_file" \
     -work-dir "$work_dir" \
     -with-report "$trace_dir"/report.html \
@@ -364,5 +404,6 @@ runstats $TOOL_BINARY $WORKFLOW_NAME \
 
 # Report
 log_time "Listing files in the output dir:"
-ls -lhd "$(realpath "$outdir")"/*
-final_reporting "$LOG_DIR"
+ls -lhd "$(realpath "$outdir")"/* 2>/dev/null ||
+    log_time "WARNING: No files found in the output dir $outdir"
+final_reporting

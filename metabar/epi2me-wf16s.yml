@@ -1,8 +1,8 @@
 # Example/template parameter file for the Nextflow EPI2ME wf-16s pipeline (https://github.com/epi2me-labs/wf-16s)
-# Use with the script mcic-scripts/metabar/epi2me-wf16s.sh
-# Jelmer Poelstra, last edited 2026-01-19 (https://github.com/mcic-osu/mcic-scripts)
+# Use with the script core-scripts/metabar/epi2me-wf16s.sh
+# Jelmer Poelstra, last edited 2026-01-19 (https://github.com/cfaes-bioinfo/core-scripts)
 
-## NOTE: set the following variables by passing them directly to the mcic-scripts/metabar/epi2me-wf16s.sh script::
+## NOTE: set the following variables by passing them directly to the core-scripts/metabar/epi2me-wf16s.sh script::
 ## That is, do NOT set them here in this parameter file.
 ## --fastq, --out_dir, --database_set, --classifier 
 

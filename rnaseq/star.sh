@@ -5,7 +5,10 @@
 #SBATCH --mem=100G
 #SBATCH --mail-type=END,FAIL
 #SBATCH --job-name=star
-#SBATCH --output=slurm-star-%j.out
+#SBATCH --output=slurm-%x-%j.out
+
+# Strict Bash settings
+set -euo pipefail
 
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
@@ -13,27 +16,25 @@
 # Constants - generic
 DESCRIPTION="Align RNAseq reads to a STAR genome/transcriptome index with STAR
 NOTE: STAR is run with several non-default settings, check this script's code for details."
-SCRIPT_VERSION="2026-05-21"
+SCRIPT_VERSION="2026-11-01"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=STAR
 TOOL_NAME=STAR
 TOOL_DOCS="https://github.com/alexdobin/STAR, https://github.com/alexdobin/STAR/blob/master/doc/STARmanual.pdf"
 VERSION_COMMAND="$TOOL_BINARY --version"
 
-# Defaults - generics
-env_type=container
-conda_path=
-container_dir="$HOME/containers"
+# Defaults - generic
+env_type=container          # 'conda' / 'container' / 'none'
 # Container with STAR v. 2.7.11b and samtools v. 1.23.1
 container_url=oras://community.wave.seqera.io/library/samtools_star:952fa4513a08d418
-container_path=
-
-# Constants - tool parameters
-# SEE THE STAR COMMAND BELOW FOR SEVERAL HARDCODED PARAMETERS
+container_dir="$HOME/containers" # Where to download a container to (if needed)
+container_path=             # Full path to a pre-downloaded container image
+conda_path=                 # Full path to a Conda environment to use
 
 # Defaults - tool parameters
+# SEE THE STAR COMMAND BELOW FOR SEVERAL HARDCODED PARAMETERS
 quantmode_opt="--quantMode TranscriptomeSAM"
 max_map=20
 sort_bam=samtools
@@ -54,42 +55,57 @@ DESCRIPTION:
 $DESCRIPTION
 
 USAGE / EXAMPLE COMMANDS:
-  - Basic usage:
+  - Basic usage example (loop over samples with the same output dir):
       sbatch $0 -i data/fastq/S01_R1.fastq.gz -o results/star -r refdata/star_index --annot ref.gtf
+  - Pass extra options to $TOOL_NAME (note the quoting):
+      sbatch $0 -i data/fastq/S01_R1.fastq.gz -o results/star -r refdata/star_index --annot ref.gtf \\
+          --more_opts \"--outSAMmapqUnique 60\"
 
 REQUIRED OPTIONS:
-  -r/--index_dir    <dir>   Input STAR reference genome index dir
-                            (First create index with 'mcic-scripts/rnaseq/star_index.sh')
-  -o/--outdir       <dir>   BAM output dir (will be created if needed)
-  --annot           <file>  Ref. annotation file (GFF/GTF - GTF preferred)
-                            NOTE: If you don't have or want to use an annotation file,
-                            omit this option *and* use the option '--no_transcriptome'.
+  -r/--index_dir      <dir>   Input STAR reference genome index dir
+                              (First create index with 'core-scripts/rnaseq/star_index.sh')
+  -o/--outdir         <dir>   BAM output dir (will be created if needed)
+  --annot             <file>  Ref. annotation file (GFF/GTF - GTF preferred)
+                              NOTE: If you don't have or want to use an annotation file,
+                              omit this option *and* use the option '--no_transcriptome'.
 
   To specify the input reads, use one of the following options:
-  -i/--R1           <file>  Input gzipped (R1) FASTQ file (R2 name inferred unless '--single_end')
-  --fofn            <file>  A File of File Names (FOFN), one line per input file (not for >1 sample)
+  -i/--R1             <file>  Input gzipped (R1) FASTQ file (R2 name inferred unless '--single_end')
+  --fofn              <file>  A File of File Names (FOFN), one line per input file (not for >1 sample)
 
 OTHER KEY OPTIONS:
-  --no_transcriptome        Don't use '--quantMode TranscriptomeSAM'      [default: use it for Salmon]
-  --output_unmapped         Output unmapped reads as FASTQ                [default: don't output]
-  --R2              <file>  Input R2 FASTQ file (for non-standard naming) [default: infer from R1]
-  --single_end              FASTQ files are single-end                    [default: $single_end]
-  --sort            <str>   'false', 'star', or 'samtools'                [default: $sort_bam]
-  --index_bam               Index the output BAM file with samtools       [default: $index_bam]
-  --max_map         <int>   Max. nr. of mapping locations for a read      [default: $max_map]
-  --intron_min      <int>   Min. intron size                              [default: STAR default]
-  --intron_max      <int>   Max. intron size                              [default: STAR default]
-  --more_opts       <str>   Quoted string with additional options for $TOOL_NAME
+  --no_transcriptome          Don't use '--quantMode TranscriptomeSAM'      [default: use it for Salmon]
+  --output_unmapped           Output unmapped reads as FASTQ                [default: don't output]
+  --R2                <file>  Input R2 FASTQ file (for non-standard naming) [default: infer from R1]
+  --single_end                FASTQ files are single-end                    [default: $single_end]
+  --sort              <str>   'false', 'star', or 'samtools'                [default: $sort_bam]
+  --index_bam                 Index the output BAM file with samtools       [default: $index_bam]
+  --max_map           <int>   Max. nr. of mapping locations for a read      [default: $max_map]
+  --intron_min        <int>   Min. intron size                              [default: STAR default]
+  --intron_max        <int>   Max. intron size                              [default: STAR default]
+  --more_opts         <str>   Quoted string with one or more additional options
+                              for $TOOL_NAME
+
+OUTPUT:
+  - '<outdir>/bam' will contain the BAM file(s) for all samples
+  - '<outdir>/star_logs' will contain STAR's own log files
+  - '<outdir>/logs/<sample_id>' will contain, for each sample:
+      command.txt   - The command that was run, plus this script's Git commit
+      versions.txt  - Versions of this script and of $TOOL_NAME
+      shell_env.txt - The shell environment (credential-like values redacted)
+      conda_env.yml - The Conda environment (when using Conda)
+      slurm-*.out   - A copy of the Slurm log (when run as a Slurm job)
 
 UTILITY OPTIONS:
-  --env_type        <str>   Whether to use a Singularity/Apptainer container  [default: $env_type]
-                            ('container') or a Conda environment ('conda')
-  --container_url   <str>   URL to download a container from                  [default (if any): $container_url]
-  --container_dir   <str>   Dir to download a container to                    [default: $container_dir]
-  --container_path  <file>  Local container image file ('.sif') to use        [default (if any): $container_path]
-  --conda_path      <dir>   Full path to a Conda environment to use           [default: $conda_path]
-  -h/--help                 Print this help message
-  -v/--version              Print script and $TOOL_NAME versions
+  --env_type          <str>   Software environment: 'conda', 'container'        [default: $env_type]
+                              (Singularity/Apptainer), or 'none' (tool must
+                              already be available in your PATH)
+  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]
+  --container_dir     <str>   Dir to download a container to                    [default: $container_dir]
+  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]
+  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]
+  -h/--help                   Print this help message
+  -v/--version                Print script and $TOOL_NAME versions
 
 TOOL DOCUMENTATION:
   $TOOL_DOCS
@@ -103,7 +119,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -149,14 +168,17 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script $IS_SLURM
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
 # ==============================================================================
 # Initiate variables
-version_only=false
+version_only=false  # When true, just print tool & script version info and exit
 R1_in= && R2_in= && fofn=
 declare -a infiles
 index_dir=
@@ -169,28 +191,29 @@ threads=
 
 # Parse command-line options
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        -o | --outdir )         shift && outdir=$1 ;;
-        -i | --R1 )             shift && R1_in=$1 ;;
-        --R2 )                  shift && R2_in=$1 ;;
-        --fofn )                shift && fofn=$1 ;;
-        -r | --index_dir )      shift && index_dir=$1 ;;
-        -a | --annot )          shift && annot=$1 ;;
-        --max_map )             shift && max_map=$1 ;;
-        --intron_min )          shift && intron_min=$1 ;;
-        --intron_max )          shift && intron_max=$1 ;;
+        -o | --outdir )         check_val "$1" "${2:-}"; shift; outdir=$1 ;;
+        -i | --R1 )             check_val "$1" "${2:-}"; shift; R1_in=$1 ;;
+        --R2 )                  check_val "$1" "${2:-}"; shift; R2_in=$1 ;;
+        --fofn )                check_val "$1" "${2:-}"; shift; fofn=$1 ;;
+        -r | --index_dir )      check_val "$1" "${2:-}"; shift; index_dir=$1 ;;
+        -a | --annot )          check_val "$1" "${2:-}"; shift; annot=$1 ;;
+        --max_map )             check_val "$1" "${2:-}"; shift; max_map=$1 ;;
+        --intron_min )          check_val "$1" "${2:-}"; shift; intron_min=$1 ;;
+        --intron_max )          check_val "$1" "${2:-}"; shift; intron_max=$1 ;;
         --output_unmapped )     output_unmapped=true ;;
         --no_transcriptome )    quantmode_opt= ;;
         --index_bam )           index_bam=true ;;
-        --sort )                shift && sort_bam=$1 ;;
+        --sort )                check_val "$1" "${2:-}"; shift; sort_bam=$1 ;;
         --single_end )          single_end=true ;;
-        --more_opts )           shift && more_opts=$1 ;;
-        --env_type )            shift && env_type=$1 ;;
-        --conda_path )          shift && conda_path=$1 ;;
-        --container_dir )       shift && container_dir=$1 ;;
-        --container_url )       shift && container_url=$1 ;;
-        --container_path )      shift && container_path=$1 ;;
+        --more_opts )           check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )            check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )          check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )       check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )       check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )      check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )           script_help; exit 0 ;;
         -v | --version )        version_only=true ;;
         * )                     die "Invalid option $1" "$all_opts" ;;
@@ -201,12 +224,19 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$container_url"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$R1_in" && -z "$fofn" ]] && die "No input FASTQ file specified, do so with -i/--R1 or --fofn" "$all_opts"
@@ -220,41 +250,53 @@ load_env "$env_type" "$conda_path" "$container_dir" "$container_path" "$containe
 
 # Input files via FOFN
 if [[ -n "$fofn" ]]; then
+    [[ ! -f "$fofn" ]] && die "FOFN $fofn does not exist"
     mapfile -t infiles <"$fofn"
     R1_in=${infiles[0]}
     [[ ${#infiles[@]} -eq 2 ]] && R2_in=${infiles[1]}
     [[ ${#infiles[@]} -gt 2 ]] && die "FOFN should contain 1 or 2 filenames, not ${#infiles[@]}"
+    [[ ! -f "$R1_in" ]] && die "Input file $R1_in does not exist"
 fi
 
-# Determine R2 file, output prefix, etc
-if [[ -n "$R1_in" ]]; then
-    R1_basename=$(basename "$R1_in" | sed -E 's/.fa?s?t?q.gz//')
+# Determine R2 file, sample ID, etc
+# (e.g. 'S1_R1_001.fastq.gz' => sample ID 'S1_001', R2 file 'S1_R2_001.fastq.gz')
+R1_name=$(basename "$R1_in")
+R1_basename=$(echo "$R1_name" | sed -E 's/\.f(ast)?q\.gz$//')
+[[ "$R1_basename" == "$R1_name" ]] && die "Input file $R1_in should have the extension .fastq.gz or .fq.gz"
+fq_ext=${R1_name#"$R1_basename"}
 
-    if [[ "$single_end" == false ]]; then
-        R1_suffix=$(echo "$R1_in" | sed -E 's/.*(_R?1).*fa?s?t?q.gz/\1/')
-        sampleID=${R1_basename/"$R1_suffix"/}
-
-        if [[ -z "$R2_in" ]]; then
-            R2_suffix=${R1_suffix/1/2}
-            R2_in=${R1_in/$R1_suffix/$R2_suffix}
-        fi
-
-        [[ ! -f "$R1_in" ]] && die "Input file R1 $R1_in does not exist"
-        [[ ! -f "$R2_in" ]] && die "Input file R2 $R2_in does not exist"
-        [[ "$R1_in" == "$R2_in" ]] && die "Input file R1 is the same as R2"
+if [[ "$single_end" == false ]]; then
+    if [[ "$R1_basename" =~ ^(.*)(_R?1)([._-].*)?$ ]]; then
+        sampleID=${BASH_REMATCH[1]}${BASH_REMATCH[3]}
+        R2_suffix=${BASH_REMATCH[2]/1/2}
+        [[ -z "$R2_in" ]] && R2_in=$(dirname "$R1_in")/${BASH_REMATCH[1]}${R2_suffix}${BASH_REMATCH[3]}"$fq_ext"
     else
+        [[ -z "$R2_in" ]] && die "Can't infer the R2 file name from $R1_name: the R1 file name should contain _R1 or _1 (or provide the R2 file with --R2)"
         sampleID="$R1_basename"
     fi
+
+    [[ ! -f "$R2_in" ]] && die "Input file R2 $R2_in does not exist"
+    [[ "$R1_in" == "$R2_in" ]] && die "Input file R1 is the same as R2"
+else
+    R2_in=
+    sampleID="$R1_basename"
 fi
 
 # Define outputs based on script parameters
-LOG_DIR="$outdir"/logs
-mkdir -p "$LOG_DIR"
 outfile_prefix="$outdir/$sampleID"_
 starlog_dir="$outdir"/star_logs
 final_bam="$outdir"/bam/"$sampleID".bam
 map2trans_bam="$outdir"/bam/"$sampleID"_map2trans.bam
-mkdir -p "$outdir"/bam "$starlog_dir"
+
+# NOTE: Samples are run separately with the same outdir, so the check for results from a previous run is per sample.
+#       LOG_DIR is per sample for the same reason, and is made absolute so that log paths keep resolving
+#       if the script (or the tool) changes the working dir later on
+[[ -e "$final_bam" ]] && log_time "WARNING: output BAM file $final_bam already exists and will be overwritten"
+LOG_DIR=$(realpath -m "$outdir")/logs/"$sampleID"
+mkdir -p "$LOG_DIR" "$outdir"/bam "$starlog_dir"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 
 # Build annotation argument
 annot_opt=
@@ -291,23 +333,24 @@ intron_max_opt=
 # ==============================================================================
 log_time "Starting script $SCRIPT_NAME, version $SCRIPT_VERSION"
 echo "=========================================================================="
-echo "All options passed to this script:            $all_opts"
-echo "Working directory:                            $PWD"
+echo "All options passed to this script:        $all_opts"
+echo "Working directory:                        $PWD"
 echo
-echo "Output BAM dir:                               $outdir"
-echo "Input R1 FASTQ file:                          $R1_in"
-[[ -n "$R2_in" ]] && echo "Input R2 FASTQ file:                          $R2_in"
-echo "Are FASTQ reads single-end?                   $single_end"
-echo "Input STAR genome index dir:                  $index_dir"
-[[ -n "$annot" ]] && echo "Input annotation file:                        $annot"
-echo "Output unmapped reads as FASTQ:               $output_unmapped"
-echo "Max nr of alignments for a read:              $max_map"
-[[ -n "$intron_min" ]] && echo "Minimum intron size:                          $intron_min"
-[[ -n "$intron_max" ]] && echo "Maximum intron size:                          $intron_max"
-echo "Sort the output BAM file:                     $sort_bam"
-echo "Index the output BAM file:                    $index_bam"
-echo "Sample ID (as inferred by the script):        $sampleID"
-[[ -n $more_opts ]] && echo "Additional options for $TOOL_NAME:            $more_opts"
+echo "Output BAM dir:                           $outdir"
+echo "Input R1 FASTQ file:                      $R1_in"
+[[ -n "$R2_in" ]] && echo "Input R2 FASTQ file:                      $R2_in"
+echo "Are FASTQ reads single-end?               $single_end"
+echo "Input STAR genome index dir:              $index_dir"
+[[ -n "$annot" ]] && echo "Input annotation file:                    $annot"
+echo "Output unmapped reads as FASTQ:           $output_unmapped"
+echo "Max nr of alignments for a read:          $max_map"
+[[ -n "$intron_min" ]] && echo "Minimum intron size:                      $intron_min"
+[[ -n "$intron_max" ]] && echo "Maximum intron size:                      $intron_max"
+echo "Sort the output BAM file:                 $sort_bam"
+echo "Index the output BAM file:                $index_bam"
+echo "Sample ID (as inferred by the script):    $sampleID"
+echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
+[[ -n $more_opts ]] && echo "Additional options for $TOOL_NAME:        $more_opts"
 log_time "Listing the input file(s):"
 ls -lhd "$index_dir"
 ls -lh "$R1_in"
@@ -319,11 +362,18 @@ set_threads "$IS_SLURM"
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
+# Remove STAR's temp dir if it exists from a previous run (STAR will error out otherwise)
+rm -rf "$outfile_prefix"_STARtmp
+
+# Run the tool
 log_time "Running $TOOL_NAME..."
-runstats $TOOL_BINARY \
+eval runstats "$TOOL_BINARY" \
     --genomeDir "$index_dir" \
-    --readFilesIn "$R1_in" "$R2_in" \
-    --outFilterMultimapNmax $max_map \
+    --readFilesIn "$R1_in" $R2_in \
+    --outFilterMultimapNmax "$max_map" \
     --outFileNamePrefix "$outfile_prefix" \
     --runThreadN "$threads" \
     --outSAMattrRGline ID:"$sampleID" SM:"$sampleID" \
@@ -344,11 +394,12 @@ runstats $TOOL_BINARY \
     $more_opts
 
 # Sort BAM with samtools sort
+# NOTE: samtools is part of the container, so it needs the container prefix (empty with Conda)
 if [[ "$sort_bam" == "samtools" ]]; then
     log_time "Sorting the main BAM file with samtools sort..."
     bam_unsorted="$outfile_prefix"Aligned.out.bam
     bam_sorted="$outfile_prefix"Aligned.sortedByCoord.out.bam
-    runstats samtools sort -o "$bam_sorted" "$bam_unsorted"
+    runstats ${CONTAINER_PREFIX:-} samtools sort -@ "$threads" -o "$bam_sorted" "$bam_unsorted"
     [[ -s "$bam_sorted" ]] && rm -v "$bam_unsorted"
 fi
 
@@ -369,8 +420,8 @@ fi
 # Index the output BAM file(s)
 if [[ "$index_bam" == true ]]; then
     log_time "Indexing the output BAM file(s)..."
-    runstats samtools index "$final_bam"
-    [[ -n "$quantmode_opt" ]] && runstats samtools index "$map2trans_bam"
+    runstats ${CONTAINER_PREFIX:-} samtools index "$final_bam"
+    [[ -n "$quantmode_opt" ]] && runstats ${CONTAINER_PREFIX:-} samtools index "$map2trans_bam"
 fi
 
 # Organize unmapped FASTQ files
@@ -381,6 +432,7 @@ if [[ "$output_unmapped" == true ]]; then
         newname=$(echo "$oldname" | sed -E s'/_Unmapped.out.mate([12])/_R\1.fastq.gz/')
         newpath="$unmapped_dir"/"$newname"
 
+        # STAR writes '0:N:' in the header of both mates: fix the mate number
         log_time "Fixing FASTQ format for $oldpath and outputting $newpath..."
         [[ "$newpath" = *R1.fastq.gz ]] && sed -E 's/(^@.*) 0:N: (.*)/\1 1:N: \2/' "$oldpath" | gzip -f > "$newpath"
         [[ "$newpath" = *R2.fastq.gz ]] && sed -E 's/(^@.*) 1:N: (.*)/\1 2:N: \2/' "$oldpath" | gzip -f > "$newpath"
@@ -408,4 +460,4 @@ if [[ "$output_unmapped" == true ]]; then
     ls -lh "$unmapped_dir/$sampleID"*fastq.gz
 fi
 
-final_reporting "$LOG_DIR"
+final_reporting

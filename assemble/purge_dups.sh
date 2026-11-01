@@ -7,15 +7,18 @@
 #SBATCH --job-name=purge_dups
 #SBATCH --output=slurm-purge_dups-%j.out
 
+# Strict Bash settings
+set -euo pipefail
+
 # ==============================================================================
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run purge_dups to remove very similar contigs (likely haplotypic variants from a genome assembly)"
-SCRIPT_VERSION="2026-07-27"
+SCRIPT_VERSION="2026-10-31"
 SCRIPT_AUTHOR="Jelmer Poelstra"
-REPO_URL=https://github.com/mcic-osu/mcic-scripts
-FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
+REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
 TOOL_BINARY=run_purge_dups.py
 TOOL_NAME="purge_dups"
 TOOL_DOCS=https://github.com/dfguan/purge_dups
@@ -26,7 +29,6 @@ env_type=container                       # Use a 'conda' env or a Singularity 'c
 conda_path=
 container_path=
 container_url=docker://quay.io/biocontainers/purge_dups:1.2.6--h577a1d6_3
-dl_container=false
 container_dir="$HOME/containers"
 version_only=false                 # When true, just print tool & script version info and exit
 
@@ -54,17 +56,14 @@ script_help() {
     echo "  --more_opts         <str>   Quoted string with additional options for $TOOL_NAME"
     echo
     echo "UTILITY OPTIONS:"
-    echo "  --env_type               <str>   Use a Singularity container ('container') or a Conda env ('conda') [default: $env_type]"
-    echo "                                (NOTE: If no default '--container_url' is listed below,"
-    echo "                                 you'll have to provide one in order to run the script with a container.)"
-    echo "  --conda_env         <dir>   Full path to a Conda environment to use [default: $conda_path]"
-    echo "  --container_url     <str>   URL to download the container from      [default: $container_url]"
-    echo "                                A container will only be downloaded if an URL is provided with this option, or '--dl_container' is used"
-    echo "  --container_dir     <str>   Dir to download the container to        [default: $container_dir]"
-    echo "  --dl_container              Force a redownload of the container     [default: $dl_container]"
-    echo "  -h/--help                   Print this help message and exit"
-    echo "  -v                          Print the version of this script and exit"
-    echo "  --version                   Print the version of $TOOL_NAME and exit"
+    echo "  --env_type          <str>   Software environment: 'conda' or 'container'      [default: $env_type]"
+    echo "                              (Singularity/Apptainer)"
+    echo "  --container_url     <str>   URL/URI to download a container from              [default: ${container_url:-none}]"
+    echo "  --container_dir     <str>   Dir to download a container to                    [default: $container_dir]"
+    echo "  --container_path    <file>  Local container image file ('.sif') to use        [default: ${container_path:-none}]"
+    echo "  --conda_path        <dir>   Full path to a Conda environment to use           [default: ${conda_path:-none}]"
+    echo "  -h/--help                   Print this help message"
+    echo "  -v/--version                Print script and $TOOL_NAME versions"
     echo
     echo "TOOL DOCUMENTATION: $TOOL_DOCS"
 }
@@ -76,7 +75,10 @@ source_function_script() {
     local is_slurm=${1:-${IS_SLURM:-false}} candidate
 
     # Determine the location of this script, and based on that, the function script
-    if [[ "$is_slurm" == true ]]; then
+    # NOTE: Slurm runs a submitted (sbatch) script from a copy named 'slurm_script', so
+    #       only then do we need to ask Slurm for the original path. In an interactive
+    #       job (SLURM_JOB_ID is set, too) $0 is already the real path.
+    if [[ "$is_slurm" == true && "$(basename "$0")" == slurm_script ]]; then
         script_path=$(scontrol show job "$SLURM_JOB_ID" | awk '/Command=/ {print $1}' | sed 's/Command=//')
         script_dir=$(dirname "$script_path")
         SCRIPT_NAME=$(basename "$script_path")
@@ -122,8 +124,11 @@ check_functions_loaded() {
 }
 
 # Check if this is a SLURM job, then load the Bash functions
-if [[ -z "$SLURM_JOB_ID" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
-source_function_script
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then IS_SLURM=false; else IS_SLURM=true; fi
+source_function_script "$IS_SLURM"
+
+# Report clearly if this script exits with a non-zero status
+trap report_on_exit EXIT
 
 # ==============================================================================
 #                          PARSE COMMAND-LINE ARGS
@@ -137,19 +142,21 @@ more_opts=
 
 # Parse command-line args
 all_opts="$*"
-while [ "$1" != "" ]; do
+all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        --assembly )        shift && assembly=$1 ;;
-        --reads )           shift && reads=$1 ;;
-        -o | --outfile )    shift && outfile=$1 ;;
-        --config )          shift && config=$1 ;;
-        --more_opts )       shift && more_opts=$1 ;;
-        --env_type )             shift && env_type=$1 ;;
-        --dl_container )    dl_container=true ;;
-        --container_dir )   shift && container_dir=$1 ;;
-        --container_url )   shift && container_url=$1 && dl_container=true ;;
+        --assembly )        check_val "$1" "${2:-}"; shift; assembly=$1 ;;
+        --reads )           check_val "$1" "${2:-}"; shift; reads=$1 ;;
+        -o | --outfile )    check_val "$1" "${2:-}"; shift; outfile=$1 ;;
+        --config )          check_val "$1" "${2:-}"; shift; config=$1 ;;
+        --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
+        --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
+        --conda_path )      check_val "$1" "${2:-}"; shift; conda_path=$1 ;;
+        --container_dir )   check_val "$1" "${2:-}"; shift; container_dir=$1 ;;
+        --container_url )   check_val "$1" "${2:-}"; shift; container_url=$1 ;;
+        --container_path )  check_val "$1" "${2:-}"; shift; container_path=$1 ;;
         -h | --help )       script_help; exit 0 ;;
-        -v | --version )         version_only=true ;;
+        -v | --version )    version_only=true ;;
         * )                 die "Invalid option $1" "$all_opts" ;;
     esac
     shift
@@ -158,12 +165,19 @@ done
 # ==============================================================================
 #                          INFRASTRUCTURE SETUP
 # ==============================================================================
-# Strict Bash settings
-set -euo pipefail
+# Check software env
+[[ -z "$TOOL_BINARY" ]] && die "TOOL_BINARY has not been set in this script"
+[[ "$env_type" == "conda" && -z "$conda_path" ]] &&
+    die "No Conda env: set 'conda_path' in this script or use --conda_path" "$all_opts"
+[[ "$env_type" == "container" && -z "$container_url" && -z "$container_path" ]] &&
+    die "No container: set 'container_url' in this script or use --container_url/--container_path" "$all_opts"
 
-# Load software
-load_env "$conda_path" "$container_path" "$dl_container"
-[[ "$version_only" == true ]] && print_version "$VERSION_COMMAND" && exit 0
+# Print version info and exit, if requested (this needs the software env loaded)
+if [[ "$version_only" == true ]]; then
+    load_env
+    print_version "$VERSION_COMMAND"
+    exit 0
+fi
 
 # Check options provided to the script
 [[ -z "$assembly" ]] && die "No input assembly file specified, do so with --assembly" "$all_opts"
@@ -175,7 +189,14 @@ load_env "$conda_path" "$container_path" "$dl_container"
 # Define outputs based on script parameters
 [[ ! "$outfile" =~ ^/ ]] && outfile="$PWD"/"$outfile"
 outdir=$(dirname "$outfile")
-LOG_DIR="$outdir"/logs && mkdir -p "$LOG_DIR"
+
+# Warn if the output dir already holds results from a previous run
+check_outdir "$outdir"
+
+LOG_DIR=$(realpath -m "$outdir")/logs && mkdir -p "$LOG_DIR"
+
+# Record how this script was called (and, under Slurm, which job ran it)
+log_provenance "$LOG_DIR"
 file_ext=$(basename "$assembly" | sed -E 's/.*(.fasta|.fa|.fna)$/\1/')
 genome_id=$(basename "$assembly" "$file_ext")
 assembly=$(realpath "$assembly")
@@ -203,6 +224,9 @@ ls -lh "$assembly" "$reads"
 # ==============================================================================
 #                               RUN
 # ==============================================================================
+# Load the software environment
+load_env
+
 # Move into the outdir
 cd "$outdir" || exit 1
 
@@ -249,4 +273,4 @@ seqkit stats "$outfile"
 # Final reporting
 log_time "Listing files in the output dir:"
 ls -lh "$outfile"
-final_reporting "$LOG_DIR"
+final_reporting
