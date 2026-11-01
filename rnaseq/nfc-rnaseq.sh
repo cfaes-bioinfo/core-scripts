@@ -17,6 +17,7 @@ DESCRIPTION="Run the Nextflow-core RNAseq pipeline from https://nf-co.re/rnaseq
 SCRIPT_VERSION="2026-07-27"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/mcic-osu/mcic-scripts
+FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/dev/bash_functions.sh
 TOOL_BINARY="nextflow run"
 export TOOL_NAME="nextflow"
 VERSION_COMMAND="nextflow -v"
@@ -27,7 +28,7 @@ OSC_CONFIG_URL=https://raw.githubusercontent.com/mcic-osu/mcic-scripts/main/next
 ALIGNER_OPT="--aligner star_salmon "                   # Always use STAR => Salmon
 
 # Defaults - pipeline parameters
-workflow_version=3.26.0                                # The version of the nf-core workflow
+workflow_version=3.27.0                                # The version of the nf-core workflow
 resume=true && resume_arg="-resume"                    # Resume the workflow from wherever it left off
 biotype_qc=false                                       # Activate --skip_biotype_qc option of the workflow
 salmon_gcbias=true                                     # Pass the --gcBias option to Salmon
@@ -199,9 +200,7 @@ outdir=
 config_file=
 more_opts=
 threads=
-biotype_opt=
 salmon_opts=
-rrna_opt=
 
 # Parse command-line options
 all_opts="$*"
@@ -264,8 +263,10 @@ else
 fi
 
 # Other opts
-[[ "$biotype_qc" == false ]] && biotype_opt="--skip_biotype_qc"
-[[ "$rm_rrna" == true ]] && rrna_opt="--remove_ribo_rna"
+# Boolean workflow parameters go in a params file: bare CLI flags like '--remove_ribo_rna'
+# are passed as the string "true" by recent Nextflow versions (>=26.04), which fails validation
+[[ "$biotype_qc" == false ]] && skip_biotype_qc=true || skip_biotype_qc=false
+params_file="$outdir"/nfc-rnaseq_params.json
 if [[ "$salmon_gcbias" == true ]]; then
    [[ "$salmon_seqbias" == true ]] && salmon_opts=(--extra_salmon_quant_args '--gcBias --seqBias')
    [[ "$salmon_seqbias" == false ]] && salmon_opts=(--extra_salmon_quant_args ' --gcBias')
@@ -324,6 +325,10 @@ set_threads "$IS_SLURM"
 log_time "Creating the output directories..."
 mkdir -pv "$work_dir" "$container_dir" "$outdir"/logs "$trace_dir"
 
+# Write the params file with the boolean workflow parameters
+printf '{\n    "remove_ribo_rna": %s,\n    "skip_biotype_qc": %s\n}\n' \
+    "$rm_rrna" "$skip_biotype_qc" > "$params_file"
+
 # Download the OSC config file
 if [[ ! -f "$OSC_CONFIG" ]]; then
     log_time "Downloading the mcic-scripts Nextflow OSC config file to $OSC_CONFIG..."
@@ -343,10 +348,9 @@ runstats $TOOL_BINARY $WORKFLOW_NAME \
     --outdir "$outdir" \
     --fasta "$ref_fasta" \
     $annot_opt \
-    $rrna_opt \
     $ALIGNER_OPT \
     "${salmon_opts[@]}" \
-    $biotype_opt \
+    -params-file "$params_file" \
     -work-dir "$work_dir" \
     -with-report "$trace_dir"/report.html \
     -with-trace "$trace_dir"/trace.txt \
