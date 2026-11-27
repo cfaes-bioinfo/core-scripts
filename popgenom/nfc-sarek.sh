@@ -15,7 +15,7 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run the Nextflow/nf-core Sarek pipeline (https://nf-co.re/sarek) for genomic variant calling"
-SCRIPT_VERSION="2026-11-01"
+SCRIPT_VERSION="2026-11-27"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -37,6 +37,7 @@ conda_path=/fs/ess/PAS0471/jelmer/conda/nextflow
 osc_account=PAS0471
 [[ -n "${SLURM_JOB_ACCOUNT:-}" ]] && osc_account=$(echo "$SLURM_JOB_ACCOUNT" | tr "[:lower:]" "[:upper:]")
 work_dir=/fs/scratch/"$osc_account"/$USER/nfc-sarek    # 'work dir' for initial outputs (selected, final outputs go to the outdir)
+container_dir=/fs/scratch/"$osc_account"/$USER/containers  # The workflow will download containers to this dir
 profile="singularity"                                  # 'singularity' to have the workflow use containers (alternatively, 'conda')
 
 # ==============================================================================
@@ -74,7 +75,7 @@ ADVANCED NEXTFLOW-RELATED OPTIONS:
   --work_dir           <dir>  Scratch (work) dir for the workflow               [default: $work_dir]
                               This is where all workflow results are stored
                               before final results are copied to the output dir.
-  --container_dir     <dir>   Directory with container images                   [default: <work_dir>/containers]
+  --container_dir     <dir>   Directory with container images                   [default: $container_dir]
   --config            <file>  Additional Nextflow config file                   [default: none]
                               Settings in this file will override defaults.
                               The core-scripts OSC config file is always included
@@ -187,7 +188,6 @@ ref_fasta=
 outdir=
 config_file=
 params_file=
-container_dir=
 
 # Parse command-line options
 all_opts="$*"
@@ -240,7 +240,6 @@ config_arg="-c $OSC_CONFIG"
 [[ -n "$config_file" ]] && config_arg="$config_arg -c ${config_file//,/ -c }"
 
 # Other output dirs
-[[ -z "$container_dir" ]] && container_dir="$work_dir"/containers
 # NOTE: LOG_DIR is made absolute so that log paths keep resolving if the
 #       script (or the tool) changes the working dir later on
 LOG_DIR=$(realpath -m "$outdir")/logs

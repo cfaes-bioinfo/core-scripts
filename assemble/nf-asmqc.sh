@@ -15,7 +15,7 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run the Nextflow AssemblyQC pipeline"
-SCRIPT_VERSION="2026-10-31"
+SCRIPT_VERSION="2026-11-27"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -40,7 +40,7 @@ osc_account=PAS0471                                         # If the script is s
 # Defaults - workflow
 workflow_version=3.2.0                                      # The version of the assemblyqc pipeline
 work_dir=/fs/scratch/"$osc_account"/$USER/assemblyqc         # 'work dir' for initial outputs (selected, final outputs go to the outdir)
-container_dir="$work_dir"/containers                        # The pipeline will download containers to this dir
+container_dir=/fs/scratch/"$osc_account"/$USER/containers  # The pipeline will download containers to this dir
 profile="singularity"
 resume=true
 resume_opt="-resume"

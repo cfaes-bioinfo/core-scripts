@@ -15,7 +15,7 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run the Nextflow/nf-core small RNA-Seq pipeline 'smrnaseq' (https://nf-co.re/smrnaseq)"
-SCRIPT_VERSION="2026-11-01"
+SCRIPT_VERSION="2026-11-27"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -40,7 +40,7 @@ workflow_version=2.4.1                                      # The version of the
 workflow_dir=                                               # Path to local workflow copy (optional)
 resume=true && resume_opt="-resume"
 work_dir=/fs/scratch/"$osc_account"/$USER/nfc_smrnaseq      # 'work dir' for initial outputs (note: final outputs go to --outdir instead)
-container_dir="$work_dir"/containers
+container_dir=/fs/scratch/"$osc_account"/$USER/containers  # The workflow will download containers to this dir
 
 # ==============================================================================
 #                                   FUNCTIONS
