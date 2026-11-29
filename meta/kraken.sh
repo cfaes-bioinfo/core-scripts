@@ -15,7 +15,7 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run Kraken2 to assign taxonomy to sequences in a FASTA/FASTQ/pair of FASTQ file(s)"
-SCRIPT_VERSION="2026-10-31"
+SCRIPT_VERSION="2026-11-29"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -26,7 +26,8 @@ VERSION_COMMAND="$TOOL_BINARY --version"
 
 # Defaults - generic
 env_type=container          # 'conda' / 'container' / 'none'
-container_url=oras://community.wave.seqera.io/library/kraken2:2.17.2--30af40137eed4f5f
+# NOTE: Kraken2 needs 'gzip' to read gzipped input, so the container has it too
+container_url=oras://community.wave.seqera.io/library/kraken2_gzip:77ed50c382cc24c4
 container_dir="$HOME/containers" # Where to download a container to (if needed)
 container_path=             # Full path to a pre-downloaded container image
 conda_path=/fs/ess/PAS0471/conda/kraken_2.1.6
@@ -360,6 +361,11 @@ runstats $TOOL_BINARY \
     ${classif_opt}--db "$db" \
     ${unclassif_opt}--report "$outfile_report" \
     ${infile_opt}> "$outfile_main"
+
+# Kraken2 exits with status 0 even when it has read no sequences at all,
+# so check that it produced output
+[[ ! -s "$outfile_main" ]] &&
+    die "$TOOL_NAME did not classify any sequences - its output file $outfile_main is empty"
 
 # Rename and zip FASTQ files - only implemented for PE FASTQ
 if  [[ "$file_type" = "pe" ]]; then
