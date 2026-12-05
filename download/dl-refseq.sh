@@ -14,8 +14,8 @@ set -euo pipefail
 #                          CONSTANTS AND DEFAULTS
 # ==============================================================================
 # Constants - generic
-DESCRIPTION="Download and concatenate the genomic FASTA files of an NCBI RefSeq release library"
-SCRIPT_VERSION="2026-10-31"
+DESCRIPTION="Download and concatenate the genomic or protein FASTA files of an NCBI RefSeq release library"
+SCRIPT_VERSION="2026-11-29"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -36,6 +36,9 @@ conda_path=
 BASE_URL=ftp://ftp.ncbi.nlm.nih.gov/refseq/release
 #? See also https://github.com/DerrickWood/kraken2/issues/115
 
+# Defaults - tool parameters
+molecule=genomic            # 'genomic' (nucleotide) or 'protein' (amino acid)
+
 # ==============================================================================
 #                                   FUNCTIONS
 # ==============================================================================
@@ -51,6 +54,8 @@ $DESCRIPTION
 USAGE / EXAMPLE COMMANDS:
   - Basic usage example:
       sbatch $0 --lib fungi -o results/refseq
+  - Download the proteins rather than the genomes:
+      sbatch $0 --lib viral --molecule protein -o results/refseq_viral_prot
 
 REQUIRED OPTIONS:
   --lib               <str>   RefSeq library: one of the dir names at
@@ -59,13 +64,15 @@ REQUIRED OPTIONS:
   -o/--outdir         <dir>   Output dir (will be created if needed)
 
 OTHER KEY OPTIONS:
+  --molecule          <str>   'genomic' (nucleotide) or 'protein'               [default: $molecule]
   --more_opts         <str>   Quoted string with one or more additional options
                               for wget
 
 OUTPUT:
-  - '<outdir>/refseq_<lib>.fna.gz': all of the library's genomic FASTA files,
-    concatenated (still gzipped)
-  - The separate downloaded '*genomic.fna.gz' files
+  - '<outdir>/refseq_<lib>.fna.gz' (--molecule genomic) or
+    '<outdir>/refseq_<lib>.faa.gz' (--molecule protein): all of the library's
+    FASTA files for that molecule type, concatenated (still gzipped)
+  - The separate downloaded '*genomic.fna.gz' / '*protein.faa.gz' files
   Alongside these, '<outdir>/logs' will contain:
     command.txt     - The command that was run, plus this script's Git commit
     versions.txt    - Versions of this script and of wget
@@ -156,6 +163,7 @@ all_opts_q=$(printf '%q ' "$@")   # Shell-quoted, so it can be re-run exactly
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --lib )             check_val "$1" "${2:-}"; shift; refseq_lib=$1 ;;
+        --molecule )        check_val "$1" "${2:-}"; shift; molecule=$1 ;;
         -o | --outdir )     check_val "$1" "${2:-}"; shift; outdir=$1 ;;
         --more_opts )       check_val "$1" "${2:-}" lax; shift; more_opts=$1 ;;
         -h | --help )       script_help; exit 0 ;;
@@ -178,6 +186,8 @@ fi
 # Check options provided to the script
 [[ -z "$refseq_lib" ]] && die "No RefSeq library specified, do so with --lib" "$all_opts"
 [[ -z "$outdir" ]] && die "No output dir specified, do so with -o/--outdir" "$all_opts"
+[[ "$molecule" != "genomic" && "$molecule" != "protein" ]] &&
+    die "--molecule should be 'genomic' or 'protein' but is '$molecule'" "$all_opts"
 
 # Warn if the output dir already holds results from a previous run
 check_outdir "$outdir"
@@ -187,7 +197,16 @@ check_outdir "$outdir"
 #       script (or the tool) changes the working dir later on
 LOG_DIR=$(realpath -m "$outdir")/logs
 mkdir -p "$LOG_DIR"
-outfile="$outdir"/refseq_"$refseq_lib".fna.gz
+
+# RefSeq names its release files '*.genomic.fna.gz' and '*.protein.faa.gz',
+# so the molecule type sets both the file glob and the output extension
+if [[ "$molecule" == "protein" ]]; then
+    file_glob="*protein.faa.gz"
+    outfile="$outdir"/refseq_"$refseq_lib".faa.gz
+else
+    file_glob="*genomic.fna.gz"
+    outfile="$outdir"/refseq_"$refseq_lib".fna.gz
+fi
 
 # Record how this script was called (and, under Slurm, which job ran it)
 log_provenance "$LOG_DIR"
@@ -201,6 +220,7 @@ echo "All options passed to this script:        $all_opts"
 echo "Working directory:                        $PWD"
 echo
 echo "RefSeq library:                           $refseq_lib"
+echo "Molecule type:                            $molecule"
 echo "Output dir:                               $outdir"
 echo "Output file:                              $outfile"
 [[ -n $more_opts ]] && echo "Additional options for wget:              $more_opts"
@@ -215,13 +235,13 @@ load_env
 # NOTE: the URL is quoted so that wget, not the shell, expands the FTP wildcard
 log_time "Starting the download..."
 eval runstats "$TOOL_BINARY" \
-    "'$BASE_URL/$refseq_lib/*genomic.fna.gz'" \
+    "'$BASE_URL/$refseq_lib/$file_glob'" \
     -P "$outdir" \
     $more_opts
 
 # Concatenated gzip files form a valid gzip file, so no need to unzip first
 log_time "Concatenating the FASTA files..."
-cat "$outdir"/*genomic.fna.gz > "$outfile"
+cat "$outdir"/$file_glob > "$outfile"
 
 # ==============================================================================
 #                               WRAP-UP
