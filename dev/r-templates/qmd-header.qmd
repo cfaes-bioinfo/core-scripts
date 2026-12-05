@@ -4,9 +4,9 @@ author: "Jelmer Poelstra"
 date: today
 format:
   html:
+    theme: cosmo
     self-contained: true
     cache: false
-    code-fold: true
     number-sections: true
     number-depth: 2
     toc: true
@@ -14,16 +14,20 @@ format:
     df-print: kable
     grid:
       body-width: 800px
+    include-in-header:
+      text: |
+        <style>
+        h2, h3, h4 { margin-top: 2.5rem; }
+        table { margin-bottom: 2rem !important; }
+        </style>
 knitr:
   opts_chunk:
-    message: FALSE
     out.width: "85%"
     R.options: 
       knitr.table.html.attr: "quarto-disable-processing=true"
 execute: 
   warning: false
-editor_options: 
-  chunk_output_type: console
+  message: false
 ---
 
 <br>
