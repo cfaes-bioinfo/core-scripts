@@ -15,7 +15,7 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run the Nextflow-core metabarcoding pipeline from https://nf-co.re/ampliseq"
-SCRIPT_VERSION="2026-09-02"
+SCRIPT_VERSION="2026-11-27"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -40,7 +40,7 @@ osc_account=PAS0471                                         # If the script is s
 # Defaults - workflow
 workflow_version=3.1.0                                     # The version of the nf-core workflow
 work_dir=/fs/scratch/"$osc_account"/$USER/nfc-ampliseq      # 'work dir' for initial outputs (selected, final outputs go to the outdir)
-container_dir="$work_dir"/containers                        # The workflow will download containers to this dir
+container_dir=/fs/scratch/"$osc_account"/$USER/containers  # The workflow will download containers to this dir
 profile="singularity"
 resume=true
 resume_opt="-resume"

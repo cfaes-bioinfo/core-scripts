@@ -1,0 +1,25 @@
+# Example params file for the Tiberius evidence pipeline (annot/tiberius.sh).
+# The genome, output dir and threads are set by tiberius.sh, so they are left out.
+# See https://github.com/Gaius-Augustus/Tiberius for all options.
+
+# Protein evidence: one or more FASTA files.
+# NOTE: use absolute paths. The launcher copies this file to <outdir>/params.yaml
+#       and resolves relative paths from there.
+proteins:
+  - /path/to/donor-proteomes.faa
+
+# OrthoDB v12 partition(s) to add as protein evidence, downloaded by the pipeline.
+# NOTE: when the protein set exceeds 1M sequences, the pipeline keeps only the 13
+#       best-matching species, and takes the species ID from the FASTA header, up
+#       to the first '_'. Give each protein in your own files a species prefix
+#       (e.g. '>Spec_XP_123456.1'), or those proteins may be dropped silently.
+odb12Partitions:
+  - Vertebrata
+
+# RNA-seq / Iso-Seq evidence is optional; see the Tiberius docs for those keys.
+
+tiberius:
+  run: true
+  model_cfg: vertebrates    # List the available models with 'tiberius.py --list_cfg'
+  min_split_size: 5000000   # The genome is split into chunks for parallel GPU jobs
+  max_files: 20

@@ -17,7 +17,7 @@ set -euo pipefail
 # Constants - generic
 DESCRIPTION="Run the Nextflow-core RNAseq pipeline from https://nf-co.re/rnaseq
   with aligner option STAR => Salmon"
-SCRIPT_VERSION="2026-11-01"
+SCRIPT_VERSION="2026-11-27"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -43,7 +43,7 @@ env_type=conda                                         # 'conda' / 'none' (Nextf
 conda_path=/fs/ess/PAS0471/jelmer/conda/nextflow       # Conda environment with Nextflow & nf-core tools
 osc_account=PAS0471                                    # If the script is submitted with another project, this will be updated (line below)
 [[ -n "${SLURM_JOB_ACCOUNT:-}" ]] && osc_account=$(echo "$SLURM_JOB_ACCOUNT" | tr "[:lower:]" "[:upper:]")
-container_dir=/fs/scratch/"$osc_account"/containers    # The workflow will download containers to this dir
+container_dir=/fs/scratch/"$osc_account"/$USER/containers # The workflow will download containers to this dir
 work_dir=/fs/scratch/"$osc_account"/$USER/nfc-rnaseq   # 'work dir' for initial outputs (selected, final outputs go to the outdir)
 profile="singularity"                                  # 'singularity' to have the workflow use containers (alternatively, 'conda')
 

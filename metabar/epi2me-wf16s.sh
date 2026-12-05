@@ -15,7 +15,7 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run the ONT-EPI2ME wf-16s pipeline to classify 16S or ITS rRNA gene sequences from ONT"
-SCRIPT_VERSION="2026-11-01"
+SCRIPT_VERSION="2026-11-27"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -43,7 +43,7 @@ work_dir=/fs/scratch/"$osc_account"/$USER/epi2me-wf16s      # 'work dir' for ini
 profile="singularity"
 resume=true
 resume_opt="-resume"
-container_dir="$work_dir"/containers                        # The workflow will download containers to this dir
+container_dir=/fs/scratch/"$osc_account"/$USER/containers  # The workflow will download containers to this dir
 
 # Defaults - workflow parameters
 workflow_version="v1.6.1"                                   # The version of the workflow
