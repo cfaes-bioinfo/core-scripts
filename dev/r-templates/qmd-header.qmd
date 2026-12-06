@@ -17,7 +17,7 @@ format:
     include-in-header:
       text: |
         <style>
-        h2, h3, h4 { margin-top: 2.5rem; }
+        h1, h2, h3, h4 { margin-top: 2.5rem; }
         table { margin-bottom: 2rem !important; }
         </style>
 knitr:
@@ -30,6 +30,6 @@ execute:
   message: false
 ---
 
-<br>
-
 -------
+
+<br>
