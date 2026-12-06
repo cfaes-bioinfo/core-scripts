@@ -15,7 +15,7 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Construct a phylogenetic tree from a FASTA alignment using IQ-TREE"
-SCRIPT_VERSION="2026-11-01"
+SCRIPT_VERSION="2026-11-28"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -276,7 +276,10 @@ elif [[ -n "${SLURM_MEM_PER_CPU:-}" ]]; then
 else
     mem_gb=0
 fi
-if [[ "$mem_gb" -gt 0 ]]; then
+# NOTE: IQ-TREE doesn't accept '-mem' with partition models (-p/-q/-Q)
+if [[ " $more_opts " =~ \ -(p|q|Q|spp|sp|sep)\  ]]; then
+    echo "Memory limit for $TOOL_NAME:                 none (not supported with partitions)"
+elif [[ "$mem_gb" -gt 0 ]]; then
     mem_opt="-mem ${mem_gb}G"
     echo "Memory limit for $TOOL_NAME:                 ${mem_gb}G"
 fi
