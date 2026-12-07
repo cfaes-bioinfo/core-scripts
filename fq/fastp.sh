@@ -226,8 +226,14 @@ REPORT_DIR="$outdir"/reports
 mkdir -p "$LOG_DIR" "$REPORT_DIR"
 
 file_ext=$(basename "$R1_in" | sed -E 's/.*(.fasta|.fastq.gz|.fq.gz)$/\1/')
-R1_suffix=$(basename "$R1_in" "$file_ext" | sed -E "s/.*(_R?1)_?[[:digit:]]*/\1/")
-sample_id=$(basename "$R1_in" "$file_ext" | sed -E "s/${R1_suffix}_?[[:digit:]]*//")
+R1_suffix=$(basename "$R1_in" "$file_ext" | sed -E -n "s/.*(_R?1)_?[[:digit:]]*/\1/p")
+if [[ -n "$R1_suffix" ]]; then
+    sample_id=$(basename "$R1_in" "$file_ext" | sed -E "s/${R1_suffix}_?[[:digit:]]*//")
+else
+    # No _1/_R1 suffix (e.g. single-end 'SRR123.fastq.gz'): the whole basename is the sample ID
+    [[ "$single_end" == false ]] && die "Can't infer the R2 file name from $R1_in: the R1 file name should contain _R1 or _1"
+    sample_id=$(basename "$R1_in" "$file_ext")
+fi
 R1_out="$outdir"/"$sample_id""$R1_suffix""$file_ext"
 
 # Build optional arguments ('%q' so that paths survive the 'eval' below)
