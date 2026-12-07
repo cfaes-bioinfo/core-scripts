@@ -18,7 +18,7 @@ DESCRIPTION="Create a longest-transcript/isoform proteome FASTA.
   IDed by .t1/.p1-style suffices
 - If multiple isoforms have the same length, the first one is chosen
 "
-SCRIPT_VERSION="2026-10-18"
+SCRIPT_VERSION="2026-11-27"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -65,7 +65,10 @@ OTHER KEY OPTIONS:
   --gtf/--gff         <file>  Input annotation file in GTF or GFF3 format.
                               Both flags do the same thing: the format is
                               auto-detected from the CDS attribute column.
-                              GTF needs 'gene_id' and 'protein_id' attributes;
+                              GTF needs CDS 'gene_id' attributes, and takes the
+                              protein ID from 'protein_id' (e.g. NCBI) if present,
+                              else from 'transcript_id' (e.g. BRAKER, whose gffread
+                              proteomes are named by transcript).
                               GFF3 needs CDS 'Parent' attributes plus
                               mRNA/transcript 'ID'+'Parent'. In GFF3, the
                               protein ID is taken from the CDS 'protein_id'
@@ -279,10 +282,24 @@ if [[ -n "$gtf" ]]; then
 
     log_time "Creating a gene2isoform lookup file using the $annot_format file..."
     if [[ "$annot_format" == "GTF" ]]; then
-        # GTF: gene and protein IDs are both on the CDS line
-        grep -v "^#" "$gtf" |
-            awk -F'\t' '$3 == "CDS"' |
-            sed -E 's/.*gene_id "([^"]+)"; .*protein_id "([^;]+)";.*/\1\t\2/' |
+        # GTF: gene and protein IDs are both on the CDS line. The protein ID is the
+        # 'protein_id' attribute if present (e.g. NCBI), else the 'transcript_id'
+        # (e.g. BRAKER/AUGUSTUS, whose gffread proteomes use transcript IDs).
+        # Attributes are split on ';' into 'key "value"' pairs; lines without a
+        # gene ID or a protein/transcript ID are skipped.
+        awk -F'\t' -v OFS='\t' '
+            !/^#/ && $3 == "CDS" {
+                delete att
+                n = split($9, a, ";")
+                for (i = 1; i <= n; i++) {
+                    kv = a[i]; sub(/^ +/, "", kv)                         # Leading spaces
+                    key = kv; sub(/ .*/, "", key)                         # Key: up to 1st space
+                    val = kv; sub(/^[^ ]+ +/, "", val); gsub(/"/, "", val) # Value, unquoted
+                    if (key != "") att[key] = val
+                }
+                prot = ("protein_id" in att) ? att["protein_id"] : att["transcript_id"]
+                if (att["gene_id"] != "" && prot != "") print att["gene_id"], prot
+            }' "$gtf" |
             sort -u |
             sort -t$'\t' -k2,2 > "$gene2iso"
     else
@@ -310,6 +327,24 @@ elif [[ "$t1_style" == true ]]; then
     awk -v OFS="\t" '{print $1,$1}' "$iso_lens" |
         sed -E 's/\.[pt][0-9]+//' |
         sort -t$'\t' -k2,2 > "$gene2iso"
+fi
+
+# Check that the lookup table has two columns (gene, isoform), and that its
+# isoform IDs match the FASTA IDs: a parser mismatch would otherwise go unnoticed
+# and only show up as an empty output file
+n_bad_lines=$(awk -F'\t' 'NF != 2' "$gene2iso" | wc -l)
+[[ "$n_bad_lines" -gt 0 ]] &&
+    die "$n_bad_lines lines in the gene2isoform lookup file $gene2iso do not have
+    exactly two tab-separated columns (gene and isoform ID)"
+n_fasta=$(wc -l < "$iso_lens")
+n_matched=$(join -t$'\t' -1 2 -2 1 "$gene2iso" "$iso_lens" | wc -l)
+[[ "$n_matched" -eq 0 ]] &&
+    die "None of the isoform IDs in the gene2isoform lookup file match the FASTA IDs
+    in $infile (e.g. '$(head -n 1 "$iso_lens" | cut -f1)' in the FASTA vs.
+    '$(head -n 1 "$gene2iso" | cut -f2)' in the lookup file)"
+if [[ "$n_matched" -lt "$n_fasta" ]]; then
+    log_time "WARNING: $((n_fasta - n_matched)) of $n_fasta FASTA entries have no gene
+    in the lookup file, and will not be in the output"
 fi
 
 log_time "First lines of the gene2iso lookup file:"
