@@ -29,13 +29,15 @@ VERSION_COMMAND="$TOOL_BINARY --version"
 #       its dependencies). The Conda env only has the dependencies, and MitoHiFi
 #       itself is run from a git clone. MitoFinder, which MitoHiFi calls, needs
 #       Python 2.7 and is in a separate Conda env, whose bin/ is appended to PATH.
-#       The clone is on a 'local-fixes' branch with three fixes:
+#       The clone is on a 'local-fixes' branch with four fixes:
 #       - createCoveragePlot.py: skip the representative contig when it is the same
 #         sequence as final_mitogenome. The duplicate FASTA header otherwise makes
 #         samtools fail, while minimap2 hangs indefinitely (the job keeps running).
 #       - parallel_annotation.py: run MitoFinder with '-t arwen', because the
 #         bioconda MitoFinder package lacks the default mitfi tRNA annotator.
 #       - mitohifi.py, parallel_annotation.py: surface errors in worker processes.
+#       - parallel_annotation.py: skip a contig without the reference tRNA (tRNA-Phe)
+#         at the rotation step, instead of crashing on an unset variable.
 #       Installation:
 #         git clone https://github.com/marcelauliano/MitoHiFi.git mitohifi_3.2.3-repo
 #         micromamba env create -p mitohifi_3.2.3 -f mitohifi_3.2.3-repo/environment/mitohifi_env.yml \
@@ -84,8 +86,9 @@ NOTES:
     nuclear assembly.
   - The default genetic code (2) is for vertebrates; change --genetic_code for
     other groups.
-  - The default Conda install runs a MitoHiFi clone with three local fixes,
-    including one for a hang in the coverage step. A container with the
+  - The default Conda install runs a MitoHiFi clone with four local fixes,
+    including one for a hang in the coverage step and one for a crash
+    when a candidate contig lacks tRNA-Phe. A container with the
     upstream version can be used with --env_type container, but does not have
     these fixes. See the comments at the top of this script.
 
