@@ -230,8 +230,12 @@ set_threads "$IS_SLURM"
 #                               RUN
 # ==============================================================================
 log_time "Downloading the Rfam covariance models and clan file..."
-runstats wget -q --show-progress -O "$cm_file".gz "$rfam_url"/Rfam.cm.gz
-runstats wget -q --show-progress -O "$clan_file" "$rfam_url"/Rfam.clanin
+# EBI's transfer host intermittently refuses HTTPS connections, in episodes
+# where most attempts fail within a tenth of a second and an occasional one
+# succeeds, so a bare 'wget' can fail on a server that is merely busy
+dl_opts=(--tries=10 --waitretry=20 --retry-connrefused)
+runstats wget -q --show-progress "${dl_opts[@]}" -O "$cm_file".gz "$rfam_url"/Rfam.cm.gz
+runstats wget -q --show-progress "${dl_opts[@]}" -O "$clan_file" "$rfam_url"/Rfam.clanin
 
 log_time "Decompressing the covariance models..."
 gunzip -f "$cm_file".gz
