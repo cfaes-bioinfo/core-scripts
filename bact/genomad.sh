@@ -39,6 +39,7 @@ conda_path=
 
 # Defaults - tool parameters
 genomad_db=                 # geNomad database dir (from 'genomad download-database')
+                            # A copy of the v1.9 DB is at /fs/ess/PAS0471/refdata/genomad/v1.9/genomad_db
 preset=                     # '' (geNomad's own defaults) / 'conservative' / 'relaxed'
 splits=0                    # MMseqs2 search splits; raise to cut peak memory
 cleanup=true                # Delete geNomad's intermediate files when done
@@ -70,6 +71,8 @@ REQUIRED OPTIONS:
   -o/--outdir         <dir>   Output dir (will be created if needed)
   --genomad_db        <dir>   geNomad database dir, as downloaded by
                               'genomad download-database'
+                              A copy of the v1.9 DB is at:
+                              /fs/ess/PAS0471/refdata/genomad/v1.9/genomad_db
 
 OTHER KEY OPTIONS:
   --preset            <str>   'conservative' (stricter post-classification      [default: geNomad's defaults]
