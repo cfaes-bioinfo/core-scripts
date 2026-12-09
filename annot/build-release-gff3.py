@@ -17,6 +17,7 @@ and given release IDs.
     not genes. They are written to a separate GFF3 as 'regulatory' or
     'stem_loop' features.
   - All CDS segments of a transcript get the same ID.
+  - CDS phases are recomputed from the segment lengths.
   - Original IDs are kept in an 'orig_id' attribute and in an ID map file.
   - Gene models listed in --exclude are removed before IDs are assigned.
   - Only --coding is required: the tRNA, rRNA and Rfam inputs are optional.
@@ -514,7 +515,7 @@ def main():
 
     genes.sort(key=lambda g: (seq_order[g.seqid], g.start, g.end, g.biotype))
 
-    n_exons = n_cds = 0
+    n_exons = n_cds = n_rephased = 0
     width = max(6, len(str(len(genes) * args.id_step)))
     with open(args.out_gff, "w") as out, open(args.out_idmap, "w") as idmap:
         out.write("##gff-version 3\n")
@@ -554,7 +555,18 @@ def main():
                                          f"ID={tid}.exon{k};Parent={tid}"]) + "\n")
                 # All CDS segments of a transcript share one ID: GFF3 represents a
                 # discontinuous feature that way
+                # Phases are recomputed from the segment lengths, starting from
+                # the first segment's input phase: PASA writes wrong phases for
+                # some of the models it updates
+                cds_done = 0
                 for start, end, phase in sorted(tx.cds, reverse=reverse):
+                    if cds_done == 0:
+                        first_phase = int(phase) if phase in ("0", "1", "2") else 0
+                        cds_done = -first_phase
+                    new_phase = str((3 - cds_done % 3) % 3)
+                    n_rephased += new_phase != phase
+                    phase = new_phase
+                    cds_done += end - start + 1
                     n_cds += 1
                     out.write("\t".join([gene.seqid, tx.source, "CDS", str(start),
                                          str(end), ".", tx.strand, phase,
@@ -598,6 +610,7 @@ def main():
     print(f"Transcripts written:  {sum(len(g.txs) for g in genes):>7}")
     print(f"Exons written:        {n_exons:>7}")
     print(f"CDS segments written: {n_cds:>7}")
+    print(f"CDS segments with a corrected phase: {n_rephased}")
     if dropped_in_cds:
         print(f"\nRfam ncRNA genes dropped for overlapping a coding exon: "
               f"{len(dropped_in_cds)}")
