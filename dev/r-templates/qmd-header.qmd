@@ -6,9 +6,8 @@ format:
   html:
     theme: cosmo
     self-contained: true
-    cache: false
     number-sections: true
-    number-depth: 2
+    number-depth: 3
     toc: true
     fig-dpi: 300
     df-print: kable
@@ -26,8 +25,10 @@ knitr:
     R.options: 
       knitr.table.html.attr: "quarto-disable-processing=true"
 execute: 
+  echo: false
   warning: false
   message: false
+  cache: false
 ---
 
 -------
