@@ -312,7 +312,7 @@ dropped_ids="$outdir"/"$prefix".dropped.txt
 
 # Intermediates. Kept rather than sent to $TMPDIR: they are small next to the
 # inputs, and they are what you look at when a count comes out wrong.
-tmp_dir="$outdir"/intermediates
+tmp_dir="$outdir"/intermediates/"$prefix"   # Per prefix: runs can share an output dir
 mkdir -p "$tmp_dir"
 cds_bed="$tmp_dir"/cds.bed
 class_bed="$tmp_dir"/repeats_classified.bed
