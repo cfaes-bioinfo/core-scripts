@@ -123,6 +123,14 @@ table.table {
   text-align: left;
 }
 
+/* Narrow tables: wrap a table in `::: {.narrow}` to make it 80% of the
+   column width and center it, for tables with few, short columns */
+.narrow table {
+  width: 80%;
+  margin-left: auto;
+  margin-right: auto;
+}
+
 /* Remove Bootstrap's horizontal line under every row, so only the
    header rule, the bottom rule, and the striping separate rows.
    The long selector matches Bootstrap's, to override it */
