@@ -22,7 +22,7 @@ whatever type the input used, and some gene predictors (Tiberius among them)
 write 'transcript' for protein-coding models. Downstream tools key off 'mRNA'
 to recognise a coding transcript, so leaving it generic is a portability
 problem. Turn this off with --no_mrna_retype."
-SCRIPT_VERSION="2026-10-31"
+SCRIPT_VERSION="2026-12-12"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -70,6 +70,7 @@ OTHER KEY OPTIONS:
 
 OUTPUT:
   <outdir>/<id>.std.gff3      - the standardised annotation
+  <outdir>/agat_log_<id>/     - AGAT's log, with the changes it made
 
   Alongside the tool's own output, '<outdir>/logs' will contain:
     command.txt     - The command that was run, plus this script's Git commit
@@ -260,11 +261,18 @@ if [[ -f "$outfile" ]]; then
     rm -f "$outfile"
 fi
 
+# Run from the output dir, because AGAT writes its log dir ('agat_log_<id>',
+# which lists the changes it made) to the working dir
+infile_abs=$(realpath "$infile")
+outfile_abs=$(realpath -m "$outfile")
 log_time "Running $TOOL_NAME..."
-eval runstats "$TOOL_BINARY" \
-    -g "$(printf '%q' "$infile")" \
-    -o "$(printf '%q' "$outfile")" \
-    $more_opts
+(
+    cd "$outdir" || die "Could not change to output directory $outdir"
+    eval runstats "$TOOL_BINARY" \
+        -g "$(printf '%q' "$infile_abs")" \
+        -o "$(printf '%q' "$outfile_abs")" \
+        $more_opts
+)
 
 [[ ! -s "$outfile" ]] && die "$TOOL_NAME did not produce a non-empty $outfile"
 
