@@ -15,7 +15,7 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Convert a GFF file to a GTF file using AGAT"
-SCRIPT_VERSION="2026-10-31"
+SCRIPT_VERSION="2026-12-12"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -244,14 +244,13 @@ set_threads "$IS_SLURM"
 # Load the software environment
 load_env
 
-# Move into outdir (AGAT will always put a log file in the current directory)
-cd "$outdir" || die "Could not change to output directory $outdir"
-
 # Run the tool
+# '--no-log': don't write AGAT's log dir ('agat_log_<id>') to the working dir
 log_time "Running $TOOL_NAME..."
 eval runstats "$TOOL_BINARY" \
     --gff "$(printf '%q' "$infile")" \
     -o "$(printf '%q' "$outfile")" \
+    --no-log \
     $gtf_version_opt \
     $more_opts
 
