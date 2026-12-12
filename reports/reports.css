@@ -103,6 +103,14 @@ h1.title {
   font-weight: 400;
 }
 
+/* Thin rule under the title block (title, subtitle, author, date),
+   with whitespace below it, to separate it from the first section */
+#title-block-header {
+  border-bottom: 1px solid var(--report-rule);
+  padding-bottom: 1rem;
+  margin-bottom: 2rem;
+}
+
 /* ---- Tables ------------------------------------------------------------- */
 /* Slightly smaller text in tables, so wide tables fit the column */
 table {

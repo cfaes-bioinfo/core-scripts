@@ -65,9 +65,6 @@ theme_set(
 )
 ```
 
-<hr>
-<hr style="height:1pt; visibility:hidden;" />
-
 ## Summary
 
 ## ...
