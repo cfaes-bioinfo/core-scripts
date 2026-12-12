@@ -1,0 +1,252 @@
+/*
+ * Stylesheet for the shared HTML reports (methods.qmd, results.qmd).
+ * Loaded via `css: reports.css` in the YAML header, after the Bootstrap
+ * "cosmo" theme, so rules here override the theme defaults.
+ * Sizes use rem (relative to the browser's root font size, usually 16px),
+ * so the page scales with the reader's browser settings.
+ * Palette: dark slate text, one blue accent, and light grays.
+ */
+
+
+/* ---- Variables ---------------------------------------------------------- */
+:root {
+  --report-text: #1f2a33;     /* Dark slate, used for text and headings */
+  --report-muted: #5a6570;    /* Gray-blue, for captions and subtitle */
+  --report-faint: #8a949e;    /* Lighter gray, for section numbers */
+  --report-accent: #2b6a99;   /* The single accent color: links, TOC */
+  --report-rule: #d0d5da;     /* Light gray for rules and borders */
+  --report-tint: #f6f8fa;     /* Very light gray for backgrounds */
+}
+
+/* ---- Headers ---------------------------------------------------------- */
+/* Add extra whitespace above headers. */
+h1, h2, h3, h4 {
+    margin-top: 2.5rem;
+}
+
+/* Semi-bold weight and dark slate color instead of pure black, and
+   balanced line breaks so a wrapped heading has no single-word last line */
+h1, h2, h3, h4 {
+  color: var(--report-text);
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+/* Thin rule under main section headings only */
+h2 {
+  border-bottom: 1px solid var(--report-rule);
+  padding-bottom: 0.3rem;
+}
+
+/* Small steps in size between heading levels */
+h3 {
+  font-size: 1.15rem;
+}
+
+h4 {
+  font-size: 1.02rem;
+}
+
+/* Section numbers: muted and normal weight, so they don't compete
+   with the heading text */
+.header-section-number {
+  color: var(--report-faint);
+  font-weight: 400;
+}
+
+/* ---- Body text ---------------------------------------------------------- */
+/* System font stack: no web font download, so the report looks the same
+   offline and on restricted networks */
+body {
+  font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  font-size: 1.02rem;  /* Slightly larger than the theme's 1rem default */
+  line-height: 1.6;    /* Extra spacing between lines for long prose */
+  color: var(--report-text);
+}
+
+/* Avoid a single word alone on the last line of a paragraph */
+p {
+  text-wrap: pretty;
+}
+
+/* Cap the width of the main content column so text lines stay at a
+   comfortable reading length on wide screens (60rem = ~960px) */
+main {
+  max-width: 60rem;
+}
+
+/* ---- Links -------------------------------------------------------------- */
+/* Accent color with a light underline that darkens on hover */
+a {
+  color: var(--report-accent);
+  text-decoration: underline;
+  text-decoration-color: rgba(43, 106, 153, 0.35);
+  text-underline-offset: 0.15em;
+}
+
+a:hover {
+  color: var(--report-accent);
+  text-decoration-color: currentColor;
+}
+
+/* ---- Title block -------------------------------------------------------- */
+/* Document title: semi-bold, lighter than the theme's bold weight */
+h1.title {
+  font-weight: 600;
+}
+
+/* Subtitle: muted gray-blue and normal weight, to set it apart
+   from the title */
+.subtitle {
+  color: var(--report-muted);
+  font-weight: 400;
+}
+
+/* ---- Tables ------------------------------------------------------------- */
+/* Slightly smaller text in tables, so wide tables fit the column */
+table {
+  font-size: 0.95rem;
+}
+
+/* Whitespace below tables, so following text doesn't start right
+   under the last row. Quarto sets only 0.5rem here; the selector
+   matches Quarto's (`table, table.table`) so this rule overrides it */
+table,
+table.table {
+  margin-bottom: 2rem;
+}
+
+/* Remove Bootstrap's horizontal line under every row, so only the
+   header rule, the bottom rule, and the striping separate rows.
+   The long selector matches Bootstrap's, to override it */
+table.table > :not(caption) > * > * {
+  border-bottom-width: 0;
+}
+
+/* Header row: light gray bottom border to separate it from the body,
+   and semi-bold column names */
+thead th,
+table.table > thead > tr > th {
+  border-bottom: 2px solid var(--report-rule);
+  font-weight: 600;
+}
+
+/* Last row: same border as under the header, so the table closes
+   the way it opens */
+tbody tr:last-child td,
+table.table > tbody > tr:last-child > * {
+  border-bottom: 2px solid var(--report-rule);
+}
+
+/* Zebra striping: very light gray background on every other body row,
+   to make it easier to follow a row across the table */
+tbody tr:nth-child(even) {
+  background: var(--report-tint);
+}
+
+/* Slightly darker row on hover, to help read across wide tables */
+tbody tr:hover {
+  background: #eef2f6;
+}
+
+/* Compact cell padding (vertical, horizontal) for all table cells */
+td, th {
+  padding: 0.35rem 0.6rem;
+}
+
+/* Equal-width digits, so numbers line up in columns of counts */
+td, th {
+  font-variant-numeric: tabular-nums;
+}
+
+/* DT (interactive) tables: smaller text for the table and its controls
+   (buttons, search box, pagination), since these tables are often wide */
+.dataTables_wrapper,
+.dataTables_wrapper table {
+  font-size: 0.85rem;
+}
+
+/* ---- Captions ----------------------------------------------------------- */
+/* Table and figure captions: same muted color as the subtitle and
+   smaller text, so captions don't compete with the main text.
+   `caption` = HTML table captions, `.figure-caption` = Bootstrap/Quarto
+   figure caption class, `figcaption` = HTML figure captions */
+caption,
+.figure-caption,
+figcaption {
+  color: var(--report-muted);
+  font-size: 0.88rem;
+}
+
+/* Table captions: left-aligned above the table */
+caption {
+  caption-side: top;
+  text-align: left;
+}
+
+/* ---- Figures ------------------------------------------------------------ */
+/* Never wider than the column */
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* ---- Code --------------------------------------------------------------- */
+/* System monospace stack at a slightly smaller size than body text */
+code,
+pre {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.88rem;
+}
+
+/* Code blocks: light gray background, thin border, small corner radius */
+pre,
+div.sourceCode {
+  background-color: var(--report-tint);
+  border: 1px solid var(--report-rule);
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+/* Inside a styled block, the inner <pre> needs no second border */
+div.sourceCode pre {
+  border: 0;
+  background-color: transparent;
+}
+
+/* ---- Callouts ----------------------------------------------------------- */
+/* Thinner colored left border than Quarto's default */
+.callout.callout-style-default {
+  border-left-width: 0.2rem;
+}
+
+/* ---- Table of contents -------------------------------------------------- */
+/* Smaller text with muted links; the entry for the section currently
+   in view uses the accent color and a left border */
+nav[role="doc-toc"] {
+  font-size: 0.9rem;
+}
+
+nav[role="doc-toc"] a {
+  color: var(--report-muted);
+  text-decoration: none;
+}
+
+nav[role="doc-toc"] a.active,
+nav[role="doc-toc"] a:hover {
+  color: var(--report-accent);
+  border-left-color: var(--report-accent);
+}
+
+/* ---- Print -------------------------------------------------------------- */
+/* PDF export: drop the TOC sidebar and use the full page width */
+@media print {
+  #quarto-margin-sidebar {
+    display: none;
+  }
+
+  main {
+    max-width: none;
+  }
+}
