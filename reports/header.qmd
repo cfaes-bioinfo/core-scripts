@@ -49,6 +49,9 @@ execute:
 library(tidyverse)
 library(here)
 
+# Helper functions for reports (tables, number formatting, plot scales)
+source(here("core-scripts/reports/functions.R"))
+
 # Input files
 # in_file <- here("xxx")
 
