@@ -1,39 +1,69 @@
 ---
 title: "ADD TITLE HERE"
+#subtitle: "Optional"
 author: "Jelmer Poelstra"
 date: today
+date-format: "D MMMM YYYY"
+lang: en-US
 format:
   html:
     theme: cosmo
-    self-contained: true
+    css: reports.css
     number-sections: true
     number-depth: 3
     toc: true
+    toc-depth: 3
+    toc-location: right
+    toc-title: "Contents"
+    embed-resources: true
     fig-dpi: 300
+    fig-cap-location: bottom
+    tbl-cap-location: top
     df-print: kable
+    link-external-newwindow: true
+    code-fold: true
+    code-tools: true
     grid:
       body-width: 800px
-    include-in-header:
-      text: |
-        <style>
-        h1, h2, h3, h4 { margin-top: 2.5rem; }
-        table { margin-bottom: 2rem !important; }
-        </style>
 knitr:
   opts_chunk:
     out.width: "85%"
-    R.options: 
+    dev: "ragg_png"
+    fig.width: 7
+    fig.height: 5
+    R.options:
       knitr.table.html.attr: "quarto-disable-processing=true"
-execute: 
+execute:
   echo: false
   warning: false
   message: false
   cache: false
+#bibliography: references.bib
+#csl: https://www.zotero.org/styles/nature
 ---
 
--------
+```{r}
+#| label: setup
 
-<br>
+# Packages
+library(tidyverse)
+library(here)
+
+# Input files
+# in_file <- here("xxx")
+
+# Output files
+# out_file <- here("xxx")
+
+# Default ggplot theme
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(panel.grid.minor = element_blank())
+)
+```
+
+<hr>
+<hr style="height:1pt; visibility:hidden;" />
 
 ## Summary
 
