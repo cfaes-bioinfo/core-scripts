@@ -117,6 +117,12 @@ table.table {
   margin-bottom: 2rem;
 }
 
+/* Labeled tables: Quarto centers the content of the float wrapper,
+   which table cells inherit; restore left alignment */
+.quarto-float-tbl table {
+  text-align: left;
+}
+
 /* Remove Bootstrap's horizontal line under every row, so only the
    header rule, the bottom rule, and the striping separate rows.
    The long selector matches Bootstrap's, to override it */
