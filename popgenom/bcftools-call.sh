@@ -15,7 +15,7 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run 'bcftools mpileup' and 'bcftools call' to call variants using BAM files and a reference FASTA"
-SCRIPT_VERSION="2026-11-01"
+SCRIPT_VERSION="2026-12-12"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -31,11 +31,9 @@ container_dir="$HOME/containers" # Where to download a container to (if needed)
 container_path=             # Full path to a pre-downloaded container image
 conda_path=
 
-# Constants - tool parameters
-VARCALL_METHOD="--multiallelic-caller"
-
 # Defaults - tool parameters
 allsites=false      # Only output variant sites
+consensus_caller=false  # Use 'bcftools call -m' (multiallelic caller), not '-c'
 maxdepth=500        # Vs. mpileup default of 250
 
 # ==============================================================================
@@ -56,6 +54,9 @@ USAGE / EXAMPLE COMMANDS:
   - Pass extra options to mpileup and call (note the quoting):
       sbatch $0 --ref_fasta data/assembly.fa --bam_dir results/bwa -o results/mpileup/variants.vcf.gz \\
         --opts_mpileup \"--min-MQ 20\" --opts_call \"--ploidy 1\"
+  - Call all sites with the consensus caller, e.g. as input for PSMC:
+      sbatch $0 --ref_fasta data/assembly.fa --bam_dir results/bwa -o results/mpileup/variants.vcf.gz \\
+        --allsites --consensus_caller
 
 REQUIRED OPTIONS:
   --ref_fasta         <file>  Input reference FASTA file
@@ -68,6 +69,10 @@ OTHER KEY OPTIONS:
                                 Note: this applies separately for each BAM file.
                                 A higher value is mostly needed for BAM files
                                 that have been merged across samples.
+  --consensus_caller          Use the consensus caller ('bcftools call -c')     [default: multiallelic caller, '-m']
+                                This is needed for 'vcfutils.pl vcf2fq' (e.g. for
+                                PSMC), which reads the INFO/FQ and INFO/MQ fields
+                                that only '-c' writes.
   --opts_mpileup      <str>   Quoted string with additional argument(s) for bcftools mpileup
   --opts_call         <str>   Quoted string with additional argument(s) for bcftools call
 
@@ -182,6 +187,7 @@ while [[ $# -gt 0 ]]; do
         -o | --vcf )        check_val "$1" "${2:-}"; shift; vcf=$1 ;;
         --maxdepth )        check_val "$1" "${2:-}"; shift; maxdepth=$1 ;;
         --allsites )        allsites=true ;;
+        --consensus_caller ) consensus_caller=true ;;
         --opts_mpileup )    check_val "$1" "${2:-}" lax; shift; opts_mpileup=$1 ;;
         --opts_call )       check_val "$1" "${2:-}" lax; shift; opts_call=$1 ;;
         --env_type )        check_val "$1" "${2:-}"; shift; env_type=$1 ;;
@@ -231,6 +237,11 @@ check_outdir "$outdir"
 LOG_DIR=$(realpath -m "$outdir")/logs
 mkdir -p "$LOG_DIR"
 if [[ "$allsites" == true ]]; then allsites_opt=; else allsites_opt="-v"; fi
+if [[ "$consensus_caller" == true ]]; then
+    VARCALL_METHOD="--consensus-caller"
+else
+    VARCALL_METHOD="--multiallelic-caller"
+fi
 
 # Make a list of the BAM files (a list file avoids command-line length limits)
 bam_list="$LOG_DIR"/bam_list.txt
@@ -254,6 +265,7 @@ echo "BAM directory:                            $bam_dir"
 echo "Number of BAM files:                      $n_bam"
 echo "Output all sites in the VCF:              $allsites"
 echo "Max depth for mpileup:                    $maxdepth"
+echo "Calling method:                           $VARCALL_METHOD"
 echo "Output VCF file:                          $vcf"
 echo "Temp dir (\$TMPDIR):                       ${TMPDIR:-<unset>}"
 [[ -n $opts_mpileup ]] && echo "Additional options for mpileup:           $opts_mpileup"
@@ -272,7 +284,8 @@ load_env
 
 # Run the tool
 # NOTE: '--output-type u/z' => uncompressed BCF / compressed VCF
-#       --multiallelic-caller: the default calling method (vs. the old consensus caller)
+#       --multiallelic-caller: the default calling method
+#       --consensus-caller: the old calling method, needed for 'vcfutils.pl vcf2fq'
 log_time "Running $TOOL_NAME..."
 eval runstats "$TOOL_BINARY" mpileup \
     --max-depth "$maxdepth" \
