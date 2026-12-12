@@ -15,7 +15,7 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Compute annotation statistics (gene and transcript counts, exons per mRNA, CDS and intron lengths, mono-exonic fraction) from a GFF3 file with AGAT"
-SCRIPT_VERSION="2026-10-31"
+SCRIPT_VERSION="2026-12-12"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -252,10 +252,12 @@ if [[ -f "$outfile" ]]; then
     rm -f "$outfile"
 fi
 
+# '--no-log': don't write AGAT's log dir ('agat_log_<id>') to the working dir
 log_time "Running $TOOL_NAME..."
 eval runstats "$TOOL_BINARY" \
     --gff "$(printf '%q' "$infile")" \
     -o "$(printf '%q' "$outfile")" \
+    --no-log \
     $more_opts
 
 [[ ! -s "$outfile" ]] && die "$TOOL_NAME did not produce a non-empty $outfile"
