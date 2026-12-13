@@ -73,11 +73,10 @@ p {
   text-wrap: pretty;
 }
 
-/* Cap the width of the main content column so text lines stay at a
-   comfortable reading length on wide screens (60rem = ~960px) */
-main {
-  max-width: 60rem;
-}
+/* The width of the text column is set with `grid: body-width` in the YAML
+   header. Don't set a max-width on <main>: it holds Quarto's page grid,
+   so capping it pushes the text to the left and breaks wide figures
+   (`column: page` and similar). */
 
 /* ---- Links -------------------------------------------------------------- */
 /* Accent color with a light underline that darkens on hover */
@@ -164,10 +163,22 @@ table.table > tbody > tr:last-child > * {
   border-bottom: 2px solid var(--report-rule);
 }
 
+/* Turn off Bootstrap's odd-row striping, which Quarto adds to gt tables,
+   so only the even-row tint below applies */
+.table {
+  --bs-table-striped-bg: transparent;
+}
+
 /* Zebra striping: very light gray background on every other body row,
    to make it easier to follow a row across the table */
 tbody tr:nth-child(even) {
   background: var(--report-tint);
+}
+
+/* Opt-out of the striping, e.g. for tables with colored cells:
+   add `#| classes: no-striping` to the chunk */
+.no-striping tbody tr:nth-child(even) {
+  background: transparent;
 }
 
 /* Slightly darker row on hover, to help read across wide tables */
@@ -226,6 +237,16 @@ img {
   height: auto;
 }
 
+/* Wide figures: with `column: screen-inset` in the chunk options, the image
+   spans the window (Quarto hides the TOC while it is in view), and the caption
+   stays in the text column. Cap the image at 1400px and center it,
+   so it doesn't get very large on wide screens */
+img.column-screen-inset {
+  max-width: min(100%, 1400px);
+  margin-left: auto;
+  margin-right: auto;
+}
+
 /* ---- Code --------------------------------------------------------------- */
 /* System monospace stack at a slightly smaller size than body text */
 code,
@@ -278,9 +299,5 @@ nav[role="doc-toc"] a:hover {
 @media print {
   #quarto-margin-sidebar {
     display: none;
-  }
-
-  main {
-    max-width: none;
   }
 }
