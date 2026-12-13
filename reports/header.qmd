@@ -9,6 +9,7 @@ format:
   html:
     theme: cosmo
     css: reports.css
+    include-after-body: report-scripts.html
     number-sections: true
     number-depth: 3
     toc: true
