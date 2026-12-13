@@ -174,7 +174,8 @@ make_dt <- function(
 
 # Make a static table with gt: whole-number columns get a thousands
 # separator, other numeric columns are rounded to `signif_digits`
-# significant digits, missing values are shown as an em dash
+# significant digits, missing values are shown as an em dash.
+# Row striping comes from reports.css, so isn't added here
 make_gt <- function(df, signif_digits = 3) {
   int_cols <- whole_num_cols(df)
   signif_cols <- decimal_cols(df)
@@ -185,7 +186,6 @@ make_gt <- function(df, signif_digits = 3) {
     fmt_number(columns = all_of(signif_cols), n_sigfig = signif_digits) |>
     sub_missing() |>
     opt_table_font(stack = "system-ui") |>
-    opt_row_striping() |>
     tab_options(
       table.font.size = pct(95),
       column_labels.font.weight = "600",
