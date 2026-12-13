@@ -26,7 +26,7 @@ VERSION_COMMAND="$TOOL_BINARY --version"
 
 # Defaults - generics
 env_type=container                  # Use a 'conda' env or a Singularity 'container'
-container_url=oras://community.wave.seqera.io/library/barrnap:0.9--071909161a752a2d
+container_url=oras://community.wave.seqera.io/library/barrnap:1.10.6--b3277ce43846856a
 container_dir="$HOME/containers"
 container_path=
 conda_path=
