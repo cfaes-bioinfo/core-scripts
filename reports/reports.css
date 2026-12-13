@@ -257,6 +257,13 @@ img.column-screen-inset {
   margin-right: auto;
 }
 
+/* Center plots from code chunks. Figures with a caption are already
+   centered by Quarto, so this mainly affects plots without one */
+.cell-output-display img {
+  display: block;
+  margin-inline: auto;
+}
+
 /* ---- Code --------------------------------------------------------------- */
 /* System monospace stack at a slightly smaller size than body text */
 code,
@@ -286,6 +293,112 @@ div.sourceCode pre {
   border-left-width: 0.2rem;
 }
 
+/* ---- Tabsets ------------------------------------------------------------ */
+/* `::: {.panel-tabset}`: Bootstrap's tabs are a single thin line that is
+   easy to miss. Give the tab strip a light gray background and a border,
+   and make the active tab white, so it joins the content panel below */
+.panel-tabset > .nav-tabs {
+  gap: 4px;
+  background-color: var(--report-tint);
+  border: 1px solid var(--report-rule);
+  border-radius: 4px 4px 0 0;
+  padding: 6px 6px 0 6px;
+}
+
+/* Tab labels: muted, and without the underline that links get.
+   Bootstrap gives each tab a transparent 1px border and a -1px bottom
+   margin, so a tab overlaps the strip's bottom border */
+.panel-tabset > .nav-tabs .nav-link {
+  border-radius: 4px 4px 0 0;
+  padding: 0.4rem 1rem;
+  color: var(--report-muted);
+  text-decoration: none;
+}
+
+/* Hover on an inactive tab: same background as the table row hover.
+   The bottom border color keeps the strip's bottom border visible */
+.panel-tabset > .nav-tabs .nav-link:hover:not(.active) {
+  background-color: #eef2f6;
+  border-color: transparent transparent var(--report-rule);
+}
+
+/* Active tab: white with the accent color; its white bottom border
+   covers the strip's bottom border, which joins the tab to the panel */
+.panel-tabset > .nav-tabs .nav-link.active {
+  background-color: #fff;
+  color: var(--report-accent);
+  font-weight: 600;
+  border-color: var(--report-rule) var(--report-rule) #fff;
+}
+
+/* Content panel: border on the three other sides, in the same color */
+.panel-tabset > .tab-content {
+  border: 1px solid var(--report-rule);
+  border-top: none;
+  border-radius: 0 0 4px 4px;
+  padding: 1rem 1.2rem 0.5rem;
+}
+
+/* ---- Collapsible blocks ------------------------------------------------- */
+/* <details> blocks, e.g. for side notes or long tables: a thin border,
+   and a light gray summary line with a chevron on the right.
+   `:not(.code-fold)` leaves Quarto's folded code blocks unchanged */
+details:not(.code-fold) {
+  margin: 1.5rem 0;
+  border: 1px solid var(--report-rule);
+  border-radius: 4px;
+}
+
+/* Summary line. `display: block` removes the browser's own triangle,
+   which is replaced by the chevron below */
+details:not(.code-fold) > summary {
+  display: block;
+  position: relative;
+  padding: 0.3rem 2.2rem 0.3rem 0.8rem;
+  background-color: var(--report-tint);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+/* Safari needs this to remove its triangle */
+details:not(.code-fold) > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* When open: a rule between the summary and the content */
+details:not(.code-fold)[open] > summary {
+  border-bottom: 1px solid var(--report-rule);
+  border-radius: 3px 3px 0 0;
+  margin-bottom: 0.8rem;
+}
+
+/* Chevron: two borders of a small square, rotated to point right
+   when the block is closed and down when it is open */
+details:not(.code-fold) > summary::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0.9rem;
+  width: 0.5em;
+  height: 0.5em;
+  border-right: 2px solid var(--report-faint);
+  border-bottom: 2px solid var(--report-faint);
+  transform: translateY(-50%) rotate(-45deg);
+  transition: transform 0.2s ease;
+}
+
+details:not(.code-fold)[open] > summary::after {
+  transform: translateY(-70%) rotate(45deg);
+}
+
+/* Content: inset from the border on the left and right.
+   `:where()` gives this rule zero specificity, so elements that set
+   their own side margins, like centered tables, keep them */
+:where(details:not(.code-fold) > summary) ~ * {
+  margin-left: 0.8rem;
+  margin-right: 0.8rem;
+}
+
 /* ---- Table of contents -------------------------------------------------- */
 /* Smaller text with muted links; the entry for the section currently
    in view uses the accent color and a left border */
@@ -309,5 +422,12 @@ nav[role="doc-toc"] a:hover {
 @media print {
   #quarto-margin-sidebar {
     display: none;
+  }
+
+  /* Tabsets: print all tabs, not only the selected one. The selector
+     and `!important` match Quarto's rule that hides inactive tabs */
+  .tab-content > .tab-pane:not(.active) {
+    display: block !important;
+    opacity: 1;
   }
 }
