@@ -133,6 +133,16 @@ table.table {
   text-align: left;
 }
 
+/* Markdown tables: shrink to content width and center, like kable and gt
+   tables, instead of Bootstrap's 100% width. DT tables are excluded.
+   `:where()` keeps the specificity equal to `.narrow table` below,
+   so that rule, which comes later, still applies */
+table:where(.table):not(.dataTable) {
+  width: auto;
+  margin-left: auto;
+  margin-right: auto;
+}
+
 /* Narrow tables: wrap a table in `::: {.narrow}` to make it 80% of the
    column width and center it, for tables with few, short columns */
 .narrow table {
