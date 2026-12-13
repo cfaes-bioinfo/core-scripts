@@ -20,8 +20,11 @@
 
 /* ---- Headers ---------------------------------------------------------- */
 /* Add extra whitespace above headers. */
-h1, h2, h3, h4 {
+h1, h2 {
     margin-top: 2.5rem;
+}
+h3, h4 {
+    margin-top: 2rem;
 }
 
 /* Semi-bold weight and dark slate color instead of pure black, and
@@ -108,7 +111,7 @@ h1.title {
 #title-block-header {
   border-bottom: 1px solid var(--report-rule);
   padding-bottom: 1rem;
-  margin-bottom: 2rem;
+  margin-bottom: 3.5rem;
 }
 
 /* ---- Tables ------------------------------------------------------------- */
@@ -205,6 +208,15 @@ figcaption {
 caption {
   caption-side: top;
   text-align: left;
+}
+
+/* Table captions: bold title line ("Table 1: ..."),
+   with notes in a .tbl-note span at normal weight */
+figcaption.quarto-float-tbl {
+  font-weight: 600;
+}
+figcaption.quarto-float-tbl .tbl-note {
+  font-weight: 400;
 }
 
 /* ---- Figures ------------------------------------------------------------ */
