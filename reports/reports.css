@@ -43,11 +43,11 @@ h2 {
 
 /* Small steps in size between heading levels */
 h3 {
-  font-size: 1.15rem;
+  font-size: 1.25rem;
 }
 
 h4 {
-  font-size: 1.02rem;
+  font-size: 1.10rem;
 }
 
 /* Section numbers: muted and normal weight, so they don't compete
@@ -232,12 +232,25 @@ caption {
 }
 
 /* Table captions: bold title line ("Table 1: ..."),
-   with notes in a .tbl-note span at normal weight */
+   with notes in a .tbl-note span at normal weight, on their own line */
 figcaption.quarto-float-tbl {
   font-weight: 600;
 }
 figcaption.quarto-float-tbl .tbl-note {
+  display: block;
+  margin-top: 0.2em;
   font-weight: 400;
+}
+
+/* Table captions: more space above, so a caption right under a heading
+   is set apart from it, and below, so it is set apart from the table
+   (and from the buttons and search box of DT tables). Quarto sets
+   0.5rem above and 0.25rem below; the selector matches Quarto's
+   to override it. The top margin collapses with the bottom margin
+   of a preceding paragraph (1rem), so the space after text grows little */
+figure.quarto-float-tbl figcaption.quarto-float-caption-top {
+  margin-top: 1.5rem;
+  margin-bottom: 0.75rem;
 }
 
 /* ---- Figures ------------------------------------------------------------ */
@@ -415,6 +428,13 @@ nav[role="doc-toc"] a.active,
 nav[role="doc-toc"] a:hover {
   color: var(--report-accent);
   border-left-color: var(--report-accent);
+}
+
+/* ---- References --------------------------------------------------------- */
+/* Bibliography generated from citations: Pandoc puts the entries in `#refs`,
+   also when Quarto moves them to the appendix */
+#refs {
+  font-size: 0.85rem;
 }
 
 /* ---- Print -------------------------------------------------------------- */
