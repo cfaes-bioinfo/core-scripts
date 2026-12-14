@@ -40,6 +40,8 @@ nohup.out
 *_cache/
 *_files/
 *.html
+# Copy of core-scripts/reports/report-scripts.html, needed to render reports
+!report-scripts.html
 
 # ---- Python
 __pycache__/
