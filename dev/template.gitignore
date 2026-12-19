@@ -11,6 +11,7 @@
 
 # ---- AI assistant files
 /.claude/
+citation-check/
 
 # ---- Editors and OS
 .vscode/
