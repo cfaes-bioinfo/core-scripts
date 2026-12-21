@@ -15,7 +15,7 @@ set -euo pipefail
 # ==============================================================================
 # Constants - generic
 DESCRIPTION="Run 'bcftools mpileup' and 'bcftools call' to call variants using BAM files and a reference FASTA"
-SCRIPT_VERSION="2026-12-12"
+SCRIPT_VERSION="2026-12-19"
 SCRIPT_AUTHOR="Jelmer Poelstra"
 REPO_URL=https://github.com/cfaes-bioinfo/core-scripts
 FUNCTION_SCRIPT_URL=https://raw.githubusercontent.com/cfaes-bioinfo/core-scripts/main/dev/bash_functions.sh
@@ -82,7 +82,7 @@ OUTPUT:
     versions.txt    - Versions of this script and of $TOOL_NAME
     shell_env.txt   - The shell environment (credential-like values redacted)
     conda_env.yml   - The Conda environment (when using Conda)
-    bam_list.txt    - The list of input BAM files
+    <vcf name>.bam_list.txt - The list of input BAM files
     slurm-*.out     - A copy of the Slurm log (when run as a Slurm job)
 
 UTILITY OPTIONS:
@@ -244,7 +244,9 @@ else
 fi
 
 # Make a list of the BAM files (a list file avoids command-line length limits)
-bam_list="$LOG_DIR"/bam_list.txt
+# Named after the output VCF: jobs that write to the same dir (e.g., one per contig)
+# would otherwise overwrite each other's list while it is being read
+bam_list="$LOG_DIR"/$(basename "${vcf%.vcf.gz}").bam_list.txt
 find "$bam_dir" -maxdepth 1 -name '*.bam' | sort > "$bam_list"
 n_bam=$(wc -l < "$bam_list")
 [[ "$n_bam" -eq 0 ]] && die "No BAM files ('*.bam') found in $bam_dir" "$all_opts"
