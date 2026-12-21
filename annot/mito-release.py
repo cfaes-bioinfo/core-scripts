@@ -5,6 +5,7 @@ Renames the sequence (MitoHiFi names it after the source contig, e.g.
 'ptg000001l_rotated') and converts the GenBank annotation to GFF3 with the
 same structure as the nuclear release: gene -> mRNA/tRNA/rRNA -> exon, CDS
 under mRNA, ID/Parent/gene_biotype attributes, and ##sequence-region lines.
+Protein-coding and rRNA genes get standard product names (STANDARD_PRODUCTS).
 
 The mitogenome is kept separate from the nuclear release and has its own gene
 ID series, so its IDs do not change when the nuclear release is rebuilt. NCBI
@@ -48,6 +49,26 @@ CANONICAL_TRNA = {
 }
 N_CANONICAL_CDS = 13
 N_CANONICAL_RRNA = 2
+
+# Product names by gene name, as MitoFinder names the genes. MitoFinder gives the
+# protein-coding genes no product, and the rRNAs their gene name as the product.
+STANDARD_PRODUCTS = {
+    "ND1": "NADH dehydrogenase subunit 1",
+    "ND2": "NADH dehydrogenase subunit 2",
+    "ND3": "NADH dehydrogenase subunit 3",
+    "ND4": "NADH dehydrogenase subunit 4",
+    "ND4L": "NADH dehydrogenase subunit 4L",
+    "ND5": "NADH dehydrogenase subunit 5",
+    "ND6": "NADH dehydrogenase subunit 6",
+    "COX1": "cytochrome c oxidase subunit I",
+    "COX2": "cytochrome c oxidase subunit II",
+    "COX3": "cytochrome c oxidase subunit III",
+    "ATP6": "ATP synthase F0 subunit 6",
+    "ATP8": "ATP synthase F0 subunit 8",
+    "CYTB": "cytochrome b",
+    "rrnS": "12S ribosomal RNA",
+    "rrnL": "16S ribosomal RNA",
+}
 
 
 # ==============================================================================
@@ -388,6 +409,7 @@ def main():
 
     n_by_type = {}
     truncated = []
+    no_product = []
     lines = []
     for i, (gene, child) in enumerate(pairs, start=1):
         ctype, biotype = CHILD_TYPES[child["type"]]
@@ -397,6 +419,10 @@ def main():
         start, end, strand = gene["start"], gene["end"], gene["strand"]
         label = gene_label(gene, child)
         product = child["qual"].get("product") or gene["qual"].get("product")
+        # The standard product name, for protein-coding and rRNA genes
+        product = STANDARD_PRODUCTS.get(label, product)
+        if product is None:
+            no_product.append(label or gid)
 
         g_attr = [f"ID={gid}", f"gene_biotype={biotype}"]
         if label:
@@ -438,6 +464,11 @@ def main():
         print(f"  {k:<18} {n_by_type[k]}")
     print(f"\nWrote {out_fa}")
     print(f"Wrote {out_gff}")
+
+    if no_product:
+        print(f"\nWARNING: {len(no_product)} gene(s) have no product, and a name "
+              f"that is not in STANDARD_PRODUCTS: {', '.join(no_product)}",
+              file=sys.stderr)
 
     if truncated:
         print(f"\n{len(truncated)} CDS(s) have a length not divisible by 3 - the "

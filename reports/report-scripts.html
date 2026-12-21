@@ -1,0 +1,48 @@
+<!--
+  Scripts for the shared Quarto HTML reports.
+  Include via `include-after-body: report-scripts.html` in the YAML header,
+  with a copy of this file next to the .qmd (like reports.css).
+-->
+<script>
+// ---- Lightbox images ------------------------------------------------------
+// With `lightbox: true`, Quarto links each figure to its image file, which is
+// not embedded by `embed-resources`, so the enlarged view breaks when the HTML
+// is shared. Point each link to the embedded image (data URI) instead.
+// This runs right away, before Quarto starts the lightbox at the end of the page.
+document.querySelectorAll("a.lightbox").forEach(function (link) {
+  var img = link.querySelector("img");
+  if (img && img.src.startsWith("data:")) {
+    link.href = img.src;
+    link.setAttribute("data-type", "image");
+  }
+});
+
+// ---- Caption prefixes -----------------------------------------------------
+// Bold the caption prefix ("Figure 1:", "Table S2:"). Quarto writes it as
+// plain text inside <figcaption>, so CSS can't select it.
+document.addEventListener("DOMContentLoaded", function () {
+  // Prefix: a word, a (non-breaking) space, an optional letter and a number,
+  // and a colon, e.g. "Figure 1:" or "Figure S1:"
+  var prefix = /^(\s*\S+[\s ][A-Z]?\d+:)/;
+
+  document.querySelectorAll("figcaption.quarto-float-caption").forEach(
+    function (caption) {
+      // The prefix is at the start of the caption's first text node
+      var node = caption.firstChild;
+      while (node && node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) {
+        node = node.nextSibling;
+      }
+      if (!node || node.nodeType !== Node.TEXT_NODE) return;
+
+      var match = node.textContent.match(prefix);
+      if (!match) return;
+
+      // Split off the prefix and wrap it in <strong>
+      node.splitText(match[1].length);
+      var strong = document.createElement("strong");
+      strong.textContent = node.textContent;
+      caption.replaceChild(strong, node);
+    }
+  );
+});
+</script>

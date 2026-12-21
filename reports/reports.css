@@ -43,11 +43,11 @@ h2 {
 
 /* Small steps in size between heading levels */
 h3 {
-  font-size: 1.15rem;
+  font-size: 1.25rem;
 }
 
 h4 {
-  font-size: 1.02rem;
+  font-size: 1.10rem;
 }
 
 /* Section numbers: muted and normal weight, so they don't compete
@@ -73,11 +73,10 @@ p {
   text-wrap: pretty;
 }
 
-/* Cap the width of the main content column so text lines stay at a
-   comfortable reading length on wide screens (60rem = ~960px) */
-main {
-  max-width: 60rem;
-}
+/* The width of the text column is set with `grid: body-width` in the YAML
+   header. Don't set a max-width on <main>: it holds Quarto's page grid,
+   so capping it pushes the text to the left and breaks wide figures
+   (`column: page` and similar). */
 
 /* ---- Links -------------------------------------------------------------- */
 /* Accent color with a light underline that darkens on hover */
@@ -134,6 +133,16 @@ table.table {
   text-align: left;
 }
 
+/* Markdown tables: shrink to content width and center, like kable and gt
+   tables, instead of Bootstrap's 100% width. DT tables are excluded.
+   `:where()` keeps the specificity equal to `.narrow table` below,
+   so that rule, which comes later, still applies */
+table:where(.table):not(.dataTable) {
+  width: auto;
+  margin-left: auto;
+  margin-right: auto;
+}
+
 /* Narrow tables: wrap a table in `::: {.narrow}` to make it 80% of the
    column width and center it, for tables with few, short columns */
 .narrow table {
@@ -164,10 +173,22 @@ table.table > tbody > tr:last-child > * {
   border-bottom: 2px solid var(--report-rule);
 }
 
+/* Turn off Bootstrap's odd-row striping, which Quarto adds to gt tables,
+   so only the even-row tint below applies */
+.table {
+  --bs-table-striped-bg: transparent;
+}
+
 /* Zebra striping: very light gray background on every other body row,
    to make it easier to follow a row across the table */
 tbody tr:nth-child(even) {
   background: var(--report-tint);
+}
+
+/* Opt-out of the striping, e.g. for tables with colored cells:
+   add `#| classes: no-striping` to the chunk */
+.no-striping tbody tr:nth-child(even) {
+  background: transparent;
 }
 
 /* Slightly darker row on hover, to help read across wide tables */
@@ -211,12 +232,25 @@ caption {
 }
 
 /* Table captions: bold title line ("Table 1: ..."),
-   with notes in a .tbl-note span at normal weight */
+   with notes in a .tbl-note span at normal weight, on their own line */
 figcaption.quarto-float-tbl {
   font-weight: 600;
 }
 figcaption.quarto-float-tbl .tbl-note {
+  display: block;
+  margin-top: 0.2em;
   font-weight: 400;
+}
+
+/* Table captions: more space above, so a caption right under a heading
+   is set apart from it, and below, so it is set apart from the table
+   (and from the buttons and search box of DT tables). Quarto sets
+   0.5rem above and 0.25rem below; the selector matches Quarto's
+   to override it. The top margin collapses with the bottom margin
+   of a preceding paragraph (1rem), so the space after text grows little */
+figure.quarto-float-tbl figcaption.quarto-float-caption-top {
+  margin-top: 1.5rem;
+  margin-bottom: 0.75rem;
 }
 
 /* ---- Figures ------------------------------------------------------------ */
@@ -224,6 +258,23 @@ figcaption.quarto-float-tbl .tbl-note {
 img {
   max-width: 100%;
   height: auto;
+}
+
+/* Wide figures: with `column: screen-inset` in the chunk options, the image
+   spans the window (Quarto hides the TOC while it is in view), and the caption
+   stays in the text column. Cap the image at 1400px and center it,
+   so it doesn't get very large on wide screens */
+img.column-screen-inset {
+  max-width: min(100%, 1400px);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Center plots from code chunks. Figures with a caption are already
+   centered by Quarto, so this mainly affects plots without one */
+.cell-output-display img {
+  display: block;
+  margin-inline: auto;
 }
 
 /* ---- Code --------------------------------------------------------------- */
@@ -255,6 +306,112 @@ div.sourceCode pre {
   border-left-width: 0.2rem;
 }
 
+/* ---- Tabsets ------------------------------------------------------------ */
+/* `::: {.panel-tabset}`: Bootstrap's tabs are a single thin line that is
+   easy to miss. Give the tab strip a light gray background and a border,
+   and make the active tab white, so it joins the content panel below */
+.panel-tabset > .nav-tabs {
+  gap: 4px;
+  background-color: var(--report-tint);
+  border: 1px solid var(--report-rule);
+  border-radius: 4px 4px 0 0;
+  padding: 6px 6px 0 6px;
+}
+
+/* Tab labels: muted, and without the underline that links get.
+   Bootstrap gives each tab a transparent 1px border and a -1px bottom
+   margin, so a tab overlaps the strip's bottom border */
+.panel-tabset > .nav-tabs .nav-link {
+  border-radius: 4px 4px 0 0;
+  padding: 0.4rem 1rem;
+  color: var(--report-muted);
+  text-decoration: none;
+}
+
+/* Hover on an inactive tab: same background as the table row hover.
+   The bottom border color keeps the strip's bottom border visible */
+.panel-tabset > .nav-tabs .nav-link:hover:not(.active) {
+  background-color: #eef2f6;
+  border-color: transparent transparent var(--report-rule);
+}
+
+/* Active tab: white with the accent color; its white bottom border
+   covers the strip's bottom border, which joins the tab to the panel */
+.panel-tabset > .nav-tabs .nav-link.active {
+  background-color: #fff;
+  color: var(--report-accent);
+  font-weight: 600;
+  border-color: var(--report-rule) var(--report-rule) #fff;
+}
+
+/* Content panel: border on the three other sides, in the same color */
+.panel-tabset > .tab-content {
+  border: 1px solid var(--report-rule);
+  border-top: none;
+  border-radius: 0 0 4px 4px;
+  padding: 1rem 1.2rem 0.5rem;
+}
+
+/* ---- Collapsible blocks ------------------------------------------------- */
+/* <details> blocks, e.g. for side notes or long tables: a thin border,
+   and a light gray summary line with a chevron on the right.
+   `:not(.code-fold)` leaves Quarto's folded code blocks unchanged */
+details:not(.code-fold) {
+  margin: 1.5rem 0;
+  border: 1px solid var(--report-rule);
+  border-radius: 4px;
+}
+
+/* Summary line. `display: block` removes the browser's own triangle,
+   which is replaced by the chevron below */
+details:not(.code-fold) > summary {
+  display: block;
+  position: relative;
+  padding: 0.3rem 2.2rem 0.3rem 0.8rem;
+  background-color: var(--report-tint);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+/* Safari needs this to remove its triangle */
+details:not(.code-fold) > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* When open: a rule between the summary and the content */
+details:not(.code-fold)[open] > summary {
+  border-bottom: 1px solid var(--report-rule);
+  border-radius: 3px 3px 0 0;
+  margin-bottom: 0.8rem;
+}
+
+/* Chevron: two borders of a small square, rotated to point right
+   when the block is closed and down when it is open */
+details:not(.code-fold) > summary::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0.9rem;
+  width: 0.5em;
+  height: 0.5em;
+  border-right: 2px solid var(--report-faint);
+  border-bottom: 2px solid var(--report-faint);
+  transform: translateY(-50%) rotate(-45deg);
+  transition: transform 0.2s ease;
+}
+
+details:not(.code-fold)[open] > summary::after {
+  transform: translateY(-70%) rotate(45deg);
+}
+
+/* Content: inset from the border on the left and right.
+   `:where()` gives this rule zero specificity, so elements that set
+   their own side margins, like centered tables, keep them */
+:where(details:not(.code-fold) > summary) ~ * {
+  margin-left: 0.8rem;
+  margin-right: 0.8rem;
+}
+
 /* ---- Table of contents -------------------------------------------------- */
 /* Smaller text with muted links; the entry for the section currently
    in view uses the accent color and a left border */
@@ -273,6 +430,13 @@ nav[role="doc-toc"] a:hover {
   border-left-color: var(--report-accent);
 }
 
+/* ---- References --------------------------------------------------------- */
+/* Bibliography generated from citations: Pandoc puts the entries in `#refs`,
+   also when Quarto moves them to the appendix */
+#refs {
+  font-size: 0.85rem;
+}
+
 /* ---- Print -------------------------------------------------------------- */
 /* PDF export: drop the TOC sidebar and use the full page width */
 @media print {
@@ -280,7 +444,10 @@ nav[role="doc-toc"] a:hover {
     display: none;
   }
 
-  main {
-    max-width: none;
+  /* Tabsets: print all tabs, not only the selected one. The selector
+     and `!important` match Quarto's rule that hides inactive tabs */
+  .tab-content > .tab-pane:not(.active) {
+    display: block !important;
+    opacity: 1;
   }
 }

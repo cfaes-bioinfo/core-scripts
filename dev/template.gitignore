@@ -1,0 +1,75 @@
+# Template .gitignore: copy to a project root as .gitignore.
+# Note: comments must be on their own lines (no trailing comments in gitignore).
+
+# ---- Project directories (anchored to the root, so scripts/data/ etc. still count)
+/data/
+/results/
+/sandbox/
+/software/
+/logs/
+/scripts/old/
+
+# ---- AI assistant files
+/.claude/
+citation-check/
+
+# ---- Editors and OS
+.vscode/
+.DS_Store
+Thumbs.db
+*~
+*.swp
+# NFS placeholders for deleted-but-open files (OSC)
+.nfs*
+
+# ---- SLURM and job output
+slurm-*.out
+nohup.out
+
+# ---- R / RStudio
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+# Can hold tokens like GITHUB_PAT
+.Renviron
+# renv/ manages its own renv/.gitignore (library/, staging/, etc.)
+
+# ---- Quarto / R Markdown render output
+.quarto/
+**/*.quarto_ipynb
+*_cache/
+*_files/
+*.html
+# Copy of core-scripts/reports/report-scripts.html, needed to render reports
+!report-scripts.html
+
+# ---- Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+
+# ---- Workflow managers
+.nextflow/
+.nextflow.log*
+# Nextflow work dir, if launched from the project root
+/work/
+.snakemake/
+
+# ---- Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# ---- Large files outside data/ and results/ (safety net)
+*.sif
+*.fastq
+*.fastq.gz
+*.fq
+*.fq.gz
+*.bam
+*.cram
+
+# ---- Project-specific additions below

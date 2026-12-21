@@ -9,6 +9,7 @@ format:
   html:
     theme: cosmo
     css: reports.css
+    include-after-body: report-scripts.html
     number-sections: true
     number-depth: 3
     toc: true
@@ -38,7 +39,11 @@ execute:
   warning: false
   message: false
   cache: false
-#bibliography: references.bib
+# Shared methods references; relative to the .qmd (assumed to be in reports/).
+# Add a project-specific .bib as a second list item if needed.
+bibliography:
+  - ../core-scripts/reports/references.bib
+link-citations: true
 #csl: https://www.zotero.org/styles/nature
 ---
 

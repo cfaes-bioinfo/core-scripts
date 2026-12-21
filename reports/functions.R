@@ -107,7 +107,8 @@ make_dt <- function(
   int_cols = "auto", # Columns to format with a thousands separator
   signif_cols = "auto", # Columns to round to `signif_digits` significant digits
   signif_digits = 3,
-  center = TRUE # Center all columns
+  center = TRUE, # Center all columns
+  escape = TRUE # Escape HTML; e.g. -2 renders HTML in column 2 (incl. its name)
 ) {
   if (is.null(filter)) {
     filter <- if (simple_mode) "none" else "top"
@@ -151,6 +152,7 @@ make_dt <- function(
     class = "compact row-border stripe hover nowrap",
     extensions = "Buttons",
     caption = caption,
+    escape = escape,
     options = list(
       scrollX = TRUE,
       paging = paging,
@@ -174,7 +176,8 @@ make_dt <- function(
 
 # Make a static table with gt: whole-number columns get a thousands
 # separator, other numeric columns are rounded to `signif_digits`
-# significant digits, missing values are shown as an em dash
+# significant digits, missing values are shown as an em dash.
+# Row striping comes from reports.css, so isn't added here
 make_gt <- function(df, signif_digits = 3) {
   int_cols <- whole_num_cols(df)
   signif_cols <- decimal_cols(df)
@@ -185,7 +188,6 @@ make_gt <- function(df, signif_digits = 3) {
     fmt_number(columns = all_of(signif_cols), n_sigfig = signif_digits) |>
     sub_missing() |>
     opt_table_font(stack = "system-ui") |>
-    opt_row_striping() |>
     tab_options(
       table.font.size = pct(95),
       column_labels.font.weight = "600",
@@ -194,10 +196,13 @@ make_gt <- function(df, signif_digits = 3) {
     )
 }
 
-# Make a basic table with kable, with a thousands separator for numbers
-make_kable <- function(df) {
+# Make a basic table with kable, with a thousands separator for numbers.
+# Use escape = FALSE to render HTML in column names and cells
+make_kable <- function(df, escape = TRUE) {
   df |>
-    kable(format.args = list(big.mark = ",")) |>
+    # format = "html": without it, kable_styling() re-creates the table
+    # from Markdown and escapes the HTML again
+    kable(format = "html", format.args = list(big.mark = ","), escape = escape) |>
     kable_styling(full_width = FALSE)
 }
 
